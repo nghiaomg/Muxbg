@@ -126,7 +126,7 @@ The three binaries are `muxbg`, `muxbg-server` and `muxbg-holder`. The CLI looks
 ## Usage
 
 ```sh
-muxbg                        # attach to the default session (starts the server if needed)
+muxbg                        # attach, or show a guide when no session exists
 muxbg attach -t work         # attach to a named session
 muxbg new -s work            # create a session and exit
 muxbg new work               # same, with the name as a positional argument
