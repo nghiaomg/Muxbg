@@ -13,6 +13,6 @@ pub fn dispatch(cli: Cli) -> anyhow::Result<()> {
         Some(Commands::Ls(args)) => list::run(args),
         Some(Commands::KillSession(args)) => kill::run(args),
         Some(Commands::Server(args)) => server::run(args),
-        None => attach::run(cli.attach),
+        None => attach::run_default(cli.attach),
     }
 }

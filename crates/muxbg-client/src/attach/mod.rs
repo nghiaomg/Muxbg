@@ -6,6 +6,8 @@ use crossterm::terminal;
 use muxbg_config::KeyAction;
 use muxbg_proto::client::{ClientMessage, Input, ServerMessage};
 use muxbg_proto::geometry::Size;
+use muxbg_proto::request::Request;
+use muxbg_proto::response::{Response, SessionInfo};
 use muxbg_proto::version::PROTOCOL_VERSION;
 use muxbg_proto::wire::tokio_wire::{read_frame, write_frame};
 use muxbg_state::paths;
@@ -18,6 +20,7 @@ use crate::guard::TerminalGuard;
 use crate::input::{action_command, to_key};
 use crate::render::{Overlay, Renderer};
 use crate::settings::Settings;
+use crate::welcome;
 use crate::ClientOptions;
 
 enum Outcome {
@@ -26,18 +29,63 @@ enum Outcome {
     Disconnected,
 }
 
-pub fn run(options: ClientOptions) -> anyhow::Result<()> {
+pub fn run(options: ClientOptions, guide: bool) -> anyhow::Result<()> {
     let settings = Settings::load(options.config_path.as_deref())?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async move {
+        if guide && options.session.is_none() {
+            let socket = options.socket.clone().unwrap_or_else(paths::control_socket);
+            if !has_sessions(&socket).await {
+                welcome::print_welcome();
+                return Ok(());
+            }
+        }
         let mut events = spawn_event_reader();
         let mut guard = TerminalGuard::new()?;
         let result = attach_loop(options, settings, &mut events).await;
         guard.restore()?;
         result
     })
+}
+
+async fn has_sessions(socket: &Path) -> bool {
+    if let Some(sessions) = query_sessions(socket).await {
+        return !sessions.is_empty();
+    }
+    !muxbg_state::StateStore::load(paths::state_file())
+        .state()
+        .sessions
+        .is_empty()
+}
+
+async fn query_sessions(socket: &Path) -> Option<Vec<SessionInfo>> {
+    let stream = UnixStream::connect(socket).await.ok()?;
+    let (mut reader, mut writer) = stream.into_split();
+    write_frame(
+        &mut writer,
+        &ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+        },
+    )
+    .await
+    .ok()?;
+    write_frame(
+        &mut writer,
+        &ClientMessage::Request {
+            request: Request::ListSessions,
+        },
+    )
+    .await
+    .ok()?;
+    loop {
+        match read_frame::<_, ServerMessage>(&mut reader).await.ok()? {
+            ServerMessage::Response(Response::Sessions(sessions)) => return Some(sessions),
+            ServerMessage::Error { .. } => return None,
+            _ => continue,
+        }
+    }
 }
 
 fn spawn_event_reader() -> mpsc::UnboundedReceiver<Event> {
