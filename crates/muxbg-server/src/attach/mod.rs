@@ -1,6 +1,6 @@
 use muxbg_proto::client::{Input, ServerMessage};
 use muxbg_proto::geometry::Size;
-use muxbg_proto::ids::ClientId;
+use muxbg_proto::ids::{ClientId, SessionId};
 use muxbg_proto::request::Request;
 use muxbg_proto::response::{Response, SessionInfo};
 use muxbg_proto::version::PROTOCOL_VERSION;
@@ -231,6 +231,7 @@ impl Server {
                     .sessions
                     .values()
                     .map(|session| SessionInfo {
+                        id: session.id.0,
                         name: session.name.clone(),
                         windows: session.windows.len() as u32,
                         panes: session
@@ -241,7 +242,7 @@ impl Server {
                         attached: session.clients.len() as u32,
                     })
                     .collect();
-                sessions.sort_by(|a, b| a.name.cmp(&b.name));
+                sessions.sort_by_key(|session| session.id);
                 Response::Sessions(sessions)
             }
             Request::NewSession { name, cwd } => {
@@ -264,14 +265,15 @@ impl Server {
                     },
                 }
             }
-            Request::KillSession { name } => {
-                let session_id = match name {
-                    Some(name) => self
+            Request::KillSession { name, id } => {
+                let session_id = match (id, name) {
+                    (Some(id), _) => self.sessions.get(&SessionId(id)).map(|session| session.id),
+                    (None, Some(name)) => self
                         .sessions
                         .values()
                         .find(|session| session.name == name)
                         .map(|session| session.id),
-                    None => self.default_session,
+                    (None, None) => self.default_session,
                 };
                 match session_id {
                     Some(session_id) => {

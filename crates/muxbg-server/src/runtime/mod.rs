@@ -141,7 +141,7 @@ impl Server {
             config,
             sessions: HashMap::new(),
             clients: HashMap::new(),
-            next_session: 1,
+            next_session: 0,
             next_window: 1,
             next_pane: 1,
             next_client: 1,

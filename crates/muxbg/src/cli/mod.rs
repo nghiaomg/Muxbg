@@ -46,6 +46,8 @@ pub struct ListArgs {
 
 #[derive(Debug, Args)]
 pub struct KillArgs {
+    #[arg(value_name = "SESSION_ID", conflicts_with = "target")]
+    pub id: Option<u64>,
     #[arg(short = 't', long = "target")]
     pub target: Option<String>,
     #[arg(long)]
@@ -135,6 +137,35 @@ mod tests {
             }
             _ => panic!("expected new"),
         }
+    }
+
+    #[test]
+    fn parses_kill_by_id() {
+        let cli = Cli::parse_from(["muxbg", "k", "3"]);
+        match cli.command {
+            Some(Commands::KillSession(args)) => {
+                assert_eq!(args.id, Some(3));
+                assert_eq!(args.target, None);
+            }
+            _ => panic!("expected kill-session"),
+        }
+    }
+
+    #[test]
+    fn parses_kill_by_name() {
+        let cli = Cli::parse_from(["muxbg", "kill-session", "-t", "work"]);
+        match cli.command {
+            Some(Commands::KillSession(args)) => {
+                assert_eq!(args.id, None);
+                assert_eq!(args.target.as_deref(), Some("work"));
+            }
+            _ => panic!("expected kill-session"),
+        }
+    }
+
+    #[test]
+    fn kill_rejects_id_and_name_together() {
+        assert!(Cli::try_parse_from(["muxbg", "k", "3", "-t", "main"]).is_err());
     }
 
     #[test]

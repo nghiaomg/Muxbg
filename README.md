@@ -132,7 +132,8 @@ muxbg new -s work            # create a session and exit
 muxbg new work               # same, with the name as a positional argument
 muxbg new -s work -c ~/code  # create a session with a working directory
 muxbg ls                     # list sessions
-muxbg kill-session -t work   # kill a session
+muxbg k 3                    # kill session id 3
+muxbg kill-session -t work   # kill session by name
 muxbg server                 # start the server (daemonized)
 muxbg server --foreground    # run in the foreground (for systemd)
 ```
@@ -140,6 +141,17 @@ muxbg server --foreground    # run in the foreground (for systemd)
 Global options for attach-like commands: `-t/--target`, `-c/--config`, `--socket`.
 
 Short aliases: `a` / `at` for attach, `n` for new, `l` for ls, `k` for kill-session, `s` for server. Longer aliases such as `new-session`, `list-sessions`, `kill` and `srv` are accepted too.
+
+`muxbg ls` prints a table:
+
+```
+ID  NAME  WINDOWS  PANES  ATTACHED
+--  ----  -------  -----  --------
+0   main  1        1      0
+1   work  2        3      1
+```
+
+Session IDs start at 0, increase monotonically and are never reused, so an ID stays valid across server restarts (it is stored in `state.toml`). Kill by ID with `muxbg k <ID>` or by name with `muxbg kill-session -t <NAME>`.
 
 ## Default keybindings
 
