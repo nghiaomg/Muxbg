@@ -89,6 +89,36 @@ impl Session {
     }
 }
 
+pub fn resolve_session_name(
+    existing: &[String],
+    requested: Option<String>,
+) -> Result<String, String> {
+    match requested {
+        Some(name) => {
+            if name.trim().is_empty() {
+                return Err("session name must not be empty".to_string());
+            }
+            if existing.iter().any(|candidate| candidate == &name) {
+                return Err(format!("session {name} already exists"));
+            }
+            Ok(name)
+        }
+        None => {
+            if !existing.iter().any(|candidate| candidate == "main") {
+                return Ok("main".to_string());
+            }
+            let mut index = 1u64;
+            loop {
+                let candidate = index.to_string();
+                if !existing.iter().any(|name| name == &candidate) {
+                    return Ok(candidate);
+                }
+                index += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +168,33 @@ mod tests {
         assert!(session.pane(PaneId(2)).is_some());
         assert!(session.pane(PaneId(3)).is_none());
         assert_eq!(session.panes().len(), 2);
+    }
+
+    #[test]
+    fn names_new_session_main_when_free() {
+        assert_eq!(resolve_session_name(&[], None).unwrap(), "main");
+        assert_eq!(
+            resolve_session_name(&["work".to_string()], None).unwrap(),
+            "main"
+        );
+    }
+
+    #[test]
+    fn names_new_session_numerically_when_main_exists() {
+        let existing = vec!["main".to_string()];
+        assert_eq!(resolve_session_name(&existing, None).unwrap(), "1");
+        let existing = vec!["main".to_string(), "1".to_string(), "2".to_string()];
+        assert_eq!(resolve_session_name(&existing, None).unwrap(), "3");
+    }
+
+    #[test]
+    fn requested_name_must_be_unique_and_non_empty() {
+        let existing = vec!["main".to_string()];
+        assert_eq!(
+            resolve_session_name(&existing, Some("ec".into())).unwrap(),
+            "ec"
+        );
+        assert!(resolve_session_name(&existing, Some("main".into())).is_err());
+        assert!(resolve_session_name(&existing, Some("  ".into())).is_err());
     }
 }

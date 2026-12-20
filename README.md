@@ -129,6 +129,7 @@ The three binaries are `muxbg`, `muxbg-server` and `muxbg-holder`. The CLI looks
 muxbg                        # attach to the default session (starts the server if needed)
 muxbg attach -t work         # attach to a named session
 muxbg new -s work            # create a session and exit
+muxbg new work               # same, with the name as a positional argument
 muxbg new -s work -c ~/code  # create a session with a working directory
 muxbg ls                     # list sessions
 muxbg kill-session -t work   # kill a session

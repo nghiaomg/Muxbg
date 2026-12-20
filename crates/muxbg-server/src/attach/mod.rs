@@ -245,22 +245,20 @@ impl Server {
                 Response::Sessions(sessions)
             }
             Request::NewSession { name, cwd } => {
-                let base = name.unwrap_or_else(|| "main".to_string());
-                let mut candidate = base.clone();
-                let mut suffix = 1;
-                while self
+                let existing: Vec<String> = self
                     .sessions
                     .values()
-                    .any(|session| session.name == candidate)
-                {
-                    candidate = format!("{base}-{suffix}");
-                    suffix += 1;
-                }
+                    .map(|session| session.name.clone())
+                    .collect();
+                let name = match crate::session::resolve_session_name(&existing, name) {
+                    Ok(name) => name,
+                    Err(message) => return Response::Error { message },
+                };
                 let cwd = cwd
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-                match self.create_session(candidate.clone(), cwd).await {
-                    Ok(_) => Response::SessionCreated { name: candidate },
+                match self.create_session(name.clone(), cwd).await {
+                    Ok(_) => Response::SessionCreated { name },
                     Err(error) => Response::Error {
                         message: error.to_string(),
                     },
