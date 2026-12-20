@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+repository = "https://github.com/muxbg/muxbg"
+
+[workspace.dependencies]
+muxbg-proto = { path = "crates/muxbg-proto" }
+muxbg-pty = { path = "crates/muxbg-pty" }
+muxbg-holder = { path = "crates/muxbg-holder" }
+muxbg-term = { path = "crates/muxbg-term" }
+muxbg-layout = { path = "crates/muxbg-layout" }
+muxbg-state = { path = "crates/muxbg-state" }
+muxbg-server = { path = "crates/muxbg-server" }
+muxbg-client = { path = "crates/muxbg-client" }
+muxbg-config = { path = "crates/muxbg-config" }
+muxbg = { path = "crates/muxbg" }
+
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["alloc"] }
+thiserror = "2"
+anyhow = "1"
+toml = "0.8"
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "io-util",
+    "sync",
+    "time",
+    "signal",
+    "fs",
+    "process",
+] }
+crossterm = "0.28"
+vte = "0.13"
+unicode-width = "0.2"
+unicode-segmentation = "1"
+portable-pty = "0.8"
+dirs = "5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+libc = "0.2"
+signal-hook = "0.3"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"

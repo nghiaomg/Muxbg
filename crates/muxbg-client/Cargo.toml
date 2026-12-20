@@ -1,0 +1,20 @@
+[package]
+name = "muxbg-client"
+description = "Muxbg terminal client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+muxbg-proto = { workspace = true, features = ["tokio"] }
+muxbg-config.workspace = true
+muxbg-state.workspace = true
+tokio.workspace = true
+crossterm.workspace = true
+anyhow.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

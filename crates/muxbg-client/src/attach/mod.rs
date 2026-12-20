@@ -1,0 +1,354 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crossterm::event::{Event, KeyEventKind, MouseEventKind};
+use crossterm::terminal;
+use muxbg_config::KeyAction;
+use muxbg_proto::client::{ClientMessage, Input, ServerMessage};
+use muxbg_proto::geometry::Size;
+use muxbg_proto::version::PROTOCOL_VERSION;
+use muxbg_proto::wire::tokio_wire::{read_frame, write_frame};
+use muxbg_state::paths;
+use tokio::net::UnixStream;
+use tokio::sync::mpsc;
+
+use crate::clipboard;
+use crate::copy::{CopyOutcome, CopyState};
+use crate::guard::TerminalGuard;
+use crate::input::{action_command, to_key};
+use crate::render::{Overlay, Renderer};
+use crate::settings::Settings;
+use crate::ClientOptions;
+
+enum Outcome {
+    Detached,
+    SessionEnded,
+    Disconnected,
+}
+
+pub fn run(options: ClientOptions) -> anyhow::Result<()> {
+    let settings = Settings::load(options.config_path.as_deref())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async move {
+        let mut events = spawn_event_reader();
+        let mut guard = TerminalGuard::new()?;
+        let result = attach_loop(options, settings, &mut events).await;
+        guard.restore()?;
+        result
+    })
+}
+
+fn spawn_event_reader() -> mpsc::UnboundedReceiver<Event> {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        while let Ok(event) = crossterm::event::read() {
+            if sender.send(event).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
+}
+
+async fn attach_loop(
+    options: ClientOptions,
+    mut settings: Settings,
+    events: &mut mpsc::UnboundedReceiver<Event>,
+) -> anyhow::Result<()> {
+    let socket = options.socket.clone().unwrap_or_else(paths::control_socket);
+    let mut session_name = options.session.clone();
+    let mut spawn_attempted = false;
+    loop {
+        let stream = match UnixStream::connect(&socket).await {
+            Ok(stream) => {
+                spawn_attempted = false;
+                stream
+            }
+            Err(_) => {
+                if !spawn_attempted {
+                    spawn_attempted = true;
+                    spawn_server(&options).await;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            }
+        };
+        match run_connection(stream, &mut session_name, &mut settings, events).await? {
+            Outcome::Detached | Outcome::SessionEnded => return Ok(()),
+            Outcome::Disconnected => {
+                draw_banner("muxbg: disconnected, reconnecting... (q to quit)")?;
+                if !wait_for_reconnect(&socket, events).await? {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+async fn wait_for_reconnect(
+    socket: &Path,
+    events: &mut mpsc::UnboundedReceiver<Event>,
+) -> anyhow::Result<bool> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        tokio::select! {
+            event = events.recv() => {
+                match event {
+                    Some(Event::Key(key)) if key.kind != KeyEventKind::Release => {
+                        if matches!(key.code, crossterm::event::KeyCode::Char('q') | crossterm::event::KeyCode::Esc) {
+                            return Ok(false);
+                        }
+                    }
+                    Some(_) => {}
+                    None => return Ok(false),
+                }
+            }
+            _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                if socket.exists() {
+                    return Ok(true);
+                }
+                if Instant::now() >= deadline {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+}
+
+async fn spawn_server(options: &ClientOptions) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = tokio::process::Command::new(exe);
+    command.arg("server");
+    if let Some(path) = &options.config_path {
+        command.arg("--config").arg(path);
+    }
+    if let Some(socket) = &options.socket {
+        command.arg("--socket").arg(socket);
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let _ = command.status().await;
+}
+
+async fn run_connection(
+    stream: UnixStream,
+    session_name: &mut Option<String>,
+    settings: &mut Settings,
+    events: &mut mpsc::UnboundedReceiver<Event>,
+) -> anyhow::Result<Outcome> {
+    let (cols, rows) = terminal::size()?;
+    let size = Size::new(cols, rows);
+    let (mut reader, mut writer) = stream.into_split();
+    write_frame(
+        &mut writer,
+        &ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+        },
+    )
+    .await?;
+    write_frame(
+        &mut writer,
+        &ClientMessage::Attach {
+            session: session_name.clone(),
+            size,
+            cwd: std::env::current_dir()
+                .ok()
+                .map(|cwd| cwd.to_string_lossy().into_owned()),
+        },
+    )
+    .await?;
+    let (out_tx, mut out_rx) = mpsc::channel::<ClientMessage>(64);
+    tokio::spawn(async move {
+        while let Some(message) = out_rx.recv().await {
+            if write_frame(&mut writer, &message).await.is_err() {
+                break;
+            }
+        }
+    });
+    let (message_tx, mut message_rx) = mpsc::channel::<ServerMessage>(64);
+    tokio::spawn(async move {
+        while let Ok(message) = read_frame::<_, ServerMessage>(&mut reader).await {
+            if message_tx.send(message).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut renderer = Renderer::new(size);
+    let mut last_render: Option<muxbg_proto::frame::Render> = None;
+    let mut copy: Option<CopyState> = None;
+    let mut prefix_pending = false;
+    let mut message: Option<(String, Instant)> = None;
+    let mut welcomed = false;
+    let mut ticker = tokio::time::interval(Duration::from_millis(200));
+    loop {
+        tokio::select! {
+            event = events.recv() => {
+                let Some(event) = event else {
+                    return Ok(Outcome::Disconnected);
+                };
+                match event {
+                    Event::Key(key_event) => {
+                        if key_event.kind == KeyEventKind::Release {
+                            continue;
+                        }
+                        let Some(key) = to_key(key_event) else {
+                            continue;
+                        };
+                        if let Some(state) = copy.as_mut() {
+                            let outcome = state.handle_key(key);
+                            match outcome {
+                                CopyOutcome::Continue => {
+                                    if let Some(render) = &last_render {
+                                        let mut out = std::io::stdout().lock();
+                                        renderer.draw(&mut out, render, Overlay::Copy(state))?;
+                                    }
+                                }
+                                CopyOutcome::Exit => {
+                                    copy = None;
+                                    let _ = out_tx.send(ClientMessage::Command { command: muxbg_proto::command::Command::Refresh }).await;
+                                }
+                                CopyOutcome::Yank(text) => {
+                                    clipboard::write(&text)?;
+                                    copy = None;
+                                    let _ = out_tx.send(ClientMessage::Command { command: muxbg_proto::command::Command::Refresh }).await;
+                                }
+                            }
+                            continue;
+                        }
+                        if key == settings.prefix {
+                            if prefix_pending {
+                                prefix_pending = false;
+                                let _ = out_tx.send(ClientMessage::Input { input: Input::Key(key) }).await;
+                            } else {
+                                prefix_pending = true;
+                            }
+                            continue;
+                        }
+                        if prefix_pending {
+                            prefix_pending = false;
+                            match settings.keys.action_for(key) {
+                                Some(KeyAction::Detach) => {
+                                    let _ = out_tx.send(ClientMessage::Detach).await;
+                                }
+                                Some(KeyAction::CopyMode) => {
+                                    if let Some(render) = &last_render {
+                                        let state = CopyState::new(render);
+                                        let mut out = std::io::stdout().lock();
+                                        renderer.draw(&mut out, render, Overlay::Copy(&state))?;
+                                        copy = Some(state);
+                                    }
+                                }
+                                Some(action) => {
+                                    if let Some(command) = action_command(action) {
+                                        let _ = out_tx.send(ClientMessage::Command { command }).await;
+                                    }
+                                }
+                                None => {
+                                    let _ = out_tx.send(ClientMessage::Input { input: Input::Key(key) }).await;
+                                }
+                            }
+                            continue;
+                        }
+                        let _ = out_tx.send(ClientMessage::Input { input: Input::Key(key) }).await;
+                    }
+                    Event::Paste(text) => {
+                        let _ = out_tx.send(ClientMessage::Input { input: Input::Paste(text) }).await;
+                    }
+                    Event::Resize(cols, rows) => {
+                        copy = None;
+                        let size = Size::new(cols, rows);
+                        renderer.resize(size);
+                        let _ = out_tx.send(ClientMessage::Resize { size }).await;
+                    }
+                    Event::Mouse(mouse) => {
+                        let up = match mouse.kind {
+                            MouseEventKind::ScrollUp => true,
+                            MouseEventKind::ScrollDown => false,
+                            _ => continue,
+                        };
+                        let _ = out_tx.send(ClientMessage::Input { input: Input::Scroll { up, lines: 3 } }).await;
+                    }
+                    _ => {}
+                }
+            }
+            incoming = message_rx.recv() => {
+                let Some(server_message) = incoming else {
+                    return Ok(Outcome::Disconnected);
+                };
+                match server_message {
+                    ServerMessage::Welcome { session, .. } => {
+                        welcomed = true;
+                        *session_name = Some(session);
+                    }
+                    ServerMessage::Render(render) => {
+                        if copy.is_none() {
+                            last_render = Some(render.clone());
+                            let overlay = match &message {
+                                Some((text, _)) => Overlay::Message(text),
+                                None => Overlay::None,
+                            };
+                            let mut out = std::io::stdout().lock();
+                            renderer.draw(&mut out, &render, overlay)?;
+                        }
+                    }
+                    ServerMessage::Error { message: text } => {
+                        message = Some((text.clone(), Instant::now()));
+                        if copy.is_none() {
+                            if let Some(render) = &last_render {
+                                let mut out = std::io::stdout().lock();
+                                renderer.draw(&mut out, render, Overlay::Message(&text))?;
+                            } else {
+                                draw_banner(&text)?;
+                            }
+                        }
+                        if !welcomed {
+                            *session_name = None;
+                            return Ok(Outcome::Disconnected);
+                        }
+                    }
+                    ServerMessage::Response(_) => {}
+                    ServerMessage::Detached => return Ok(Outcome::Detached),
+                    ServerMessage::SessionEnded => return Ok(Outcome::SessionEnded),
+                    ServerMessage::Bell => {
+                        use std::io::Write;
+                        let _ = std::io::stdout().write_all(b"\x07");
+                    }
+                    ServerMessage::Clipboard { data } => {
+                        let _ = clipboard::write(&data);
+                    }
+                }
+            }
+            _ = ticker.tick() => {
+                settings.reload_if_changed();
+                if let Some((_, at)) = &message {
+                    if at.elapsed() > Duration::from_secs(3) {
+                        message = None;
+                        if copy.is_none() {
+                            if let Some(render) = &last_render {
+                                let mut out = std::io::stdout().lock();
+                                renderer.draw(&mut out, render, Overlay::None)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_banner(text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let (cols, rows) = terminal::size()?;
+    let mut out = std::io::stdout();
+    write!(out, "\x1b[2J\x1b[1;1H")?;
+    let x = cols.saturating_sub(text.chars().count() as u16) / 2;
+    let y = rows / 2;
+    write!(out, "\x1b[{};{}H\x1b[7m{}\x1b[0m", y + 1, x + 1, text)?;
+    out.flush()
+}

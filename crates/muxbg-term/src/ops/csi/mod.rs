@@ -1,0 +1,188 @@
+use vte::Params;
+
+use crate::terminal::Terminal;
+
+impl Terminal {
+    pub(crate) fn csi(&mut self, params: &Params, intermediates: &[u8], action: char) {
+        let private = intermediates.contains(&b'?');
+        let space = intermediates.contains(&b' ');
+        let greater = intermediates.contains(&b'>');
+        let first = param(params, 0);
+        let second = param(params, 1);
+        match action {
+            '@' => self.insert_chars(count(first)),
+            'A' => self.move_up(count(first)),
+            'B' => self.move_down(count(first)),
+            'C' => self.move_forward(count(first)),
+            'D' => self.move_back(count(first)),
+            'E' => self.next_line(count(first)),
+            'F' => self.prev_line(count(first)),
+            'G' | '`' => self.horizontal_absolute(first),
+            'H' | 'f' => self.position(first, second),
+            'I' => {
+                for _ in 0..count(first) {
+                    self.tab();
+                }
+            }
+            'J' => {
+                if !private {
+                    self.erase_display(first);
+                }
+            }
+            'K' => {
+                if !private {
+                    self.erase_line(first);
+                }
+            }
+            'L' => self.insert_lines(count(first)),
+            'M' => self.delete_lines(count(first)),
+            'P' => self.delete_chars(count(first)),
+            'S' => self.scroll_region_up(count(first)),
+            'T' => self.scroll_down_count(count(first)),
+            'X' => self.erase_chars(count(first)),
+            'Z' => {
+                for _ in 0..count(first) {
+                    self.backtab();
+                }
+            }
+            'a' => self.move_forward(count(first)),
+            'b' => self.repeat_last(count(first)),
+            'c' => {
+                if !private {
+                    self.device_attributes(greater);
+                }
+            }
+            'd' => self.vertical_absolute(first),
+            'e' => self.move_down(count(first)),
+            'g' => {
+                if !private {
+                    match first {
+                        0 => {
+                            let col = self.screen().cursor.col;
+                            self.tabs.clear(col);
+                        }
+                        3 => self.tabs.clear_all(),
+                        _ => {}
+                    }
+                }
+            }
+            'h' => self.set_modes(params, private, true),
+            'l' => self.set_modes(params, private, false),
+            'm' => {
+                if !private {
+                    self.sgr(params);
+                }
+            }
+            'n' => self.device_status(first, private),
+            'q' => {
+                if space {
+                    self.cursor_style = crate::terminal::CursorStyle::from_decscusr(first);
+                }
+            }
+            'r' => {
+                if !private {
+                    self.set_scroll_region(first, second);
+                }
+            }
+            's' => {
+                if !private {
+                    self.save_cursor();
+                }
+            }
+            'u' if !private => self.restore_cursor(),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn set_scroll_region(&mut self, top: u16, bottom: u16) {
+        let rows = self.size.rows;
+        let top = top.saturating_sub(1).min(rows.saturating_sub(1));
+        let bottom = if bottom == 0 {
+            rows.saturating_sub(1)
+        } else {
+            bottom.saturating_sub(1).min(rows.saturating_sub(1))
+        };
+        if top < bottom {
+            let screen = self.screen_mut();
+            screen.scroll_top = top;
+            screen.scroll_bottom = bottom;
+            screen.cursor.row = 0;
+            screen.cursor.col = 0;
+            screen.cursor.pending_wrap = false;
+            if self.modes.origin {
+                self.position(1, 1);
+            }
+        }
+    }
+}
+
+fn param(params: &Params, index: usize) -> u16 {
+    params
+        .iter()
+        .nth(index)
+        .and_then(|group| group.first().copied())
+        .unwrap_or(0)
+}
+
+fn count(value: u16) -> u16 {
+    if value == 0 {
+        1
+    } else {
+        value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::terminal::test_support::{feed_line, line_text, terminal};
+
+    #[test]
+    fn scroll_region_set_and_reset() {
+        let mut term = terminal(5, 5);
+        term.advance(b"\x1b[2;4r");
+        assert_eq!(term.screen().scroll_top, 1);
+        assert_eq!(term.screen().scroll_bottom, 3);
+        term.advance(b"\x1b[r");
+        assert_eq!(term.screen().scroll_top, 0);
+        assert_eq!(term.screen().scroll_bottom, 4);
+    }
+
+    #[test]
+    fn invalid_scroll_region_is_ignored() {
+        let mut term = terminal(5, 5);
+        term.advance(b"\x1b[4;2r");
+        assert_eq!(term.screen().scroll_top, 0);
+        assert_eq!(term.screen().scroll_bottom, 4);
+    }
+
+    #[test]
+    fn repeat_last_char() {
+        let mut term = terminal(10, 2);
+        term.advance(b"x\x1b[3b");
+        assert_eq!(line_text(&term, 0), "xxxx");
+    }
+
+    #[test]
+    fn cursor_style_from_decscusr() {
+        let mut term = terminal(10, 2);
+        term.advance(b"\x1b[4 q");
+        assert_eq!(term.cursor_style, crate::terminal::CursorStyle::Underline);
+    }
+
+    #[test]
+    fn tab_clear_and_backtab() {
+        let mut term = terminal(20, 2);
+        term.advance(b"\x1b[1;9H\x1b[0g\x1b[1;1H\t");
+        assert_eq!(term.screen().cursor.col, 16);
+        term.advance(b"\x1b[Z");
+        assert_eq!(term.screen().cursor.col, 0);
+    }
+
+    #[test]
+    fn erase_display_is_ignored_when_private() {
+        let mut term = terminal(10, 2);
+        feed_line(&mut term, "hello");
+        term.advance(b"\x1b[?2J");
+        assert_eq!(line_text(&term, 0), "hello");
+    }
+}

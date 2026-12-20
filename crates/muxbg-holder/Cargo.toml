@@ -1,0 +1,28 @@
+[package]
+name = "muxbg-holder"
+description = "PTY holder process for Muxbg panes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "muxbg-holder"
+path = "src/main.rs"
+
+[dependencies]
+muxbg-proto.workspace = true
+muxbg-pty.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+signal-hook.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
