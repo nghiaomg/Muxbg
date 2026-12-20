@@ -55,9 +55,21 @@ fn read_output(stream: &mut UnixStream, needle: &str) -> String {
 
 #[test]
 fn output_survives_server_disconnect_and_replays() {
+    struct LogPrinter(std::path::PathBuf);
+    impl Drop for LogPrinter {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                eprintln!(
+                    "holder log:\n{}",
+                    std::fs::read_to_string(&self.0).unwrap_or_default()
+                );
+            }
+        }
+    }
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("pane.sock");
     let log = dir.path().join("holder.log");
+    let _log_printer = LogPrinter(log.clone());
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_muxbg-holder"))
         .arg("--socket")
         .arg(&socket)

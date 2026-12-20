@@ -117,6 +117,7 @@ fn handle(stream: UnixStream, context: Context) {
     thread::spawn(move || {
         while let Ok(message) = receiver.recv() {
             if write_frame(&mut writer_stream, &message).is_err() {
+                tracing::warn!("holder writer stopped");
                 break;
             }
         }
@@ -126,6 +127,7 @@ fn handle(stream: UnixStream, context: Context) {
         match read_frame::<_, ServerToHolder>(&mut reader) {
             Ok(ServerToHolder::Subscribe { from }) => {
                 if subscriber.is_none() {
+                    tracing::info!(?from, "subscriber attached");
                     subscriber = Some(context.hub.subscribe(from, sender.clone()));
                 }
             }
@@ -153,7 +155,10 @@ fn handle(stream: UnixStream, context: Context) {
                 break;
             }
             Ok(ServerToHolder::Hello { .. }) => {}
-            Err(_) => break,
+            Err(error) => {
+                tracing::warn!(%error, "holder connection ended");
+                break;
+            }
         }
     }
     if let Some(id) = subscriber {
