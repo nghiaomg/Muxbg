@@ -1,0 +1,28 @@
+[package]
+name = "muxbg-server"
+description = "Muxbg session server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+muxbg-proto = { workspace = true, features = ["tokio"] }
+muxbg-layout.workspace = true
+muxbg-term.workspace = true
+muxbg-state.workspace = true
+muxbg-config.workspace = true
+muxbg-pty.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+clap.workspace = true
+unicode-width.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+toml.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "muxbg-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+muxbg-term = { path = "../crates/muxbg-term" }
+muxbg-proto = { path = "../crates/muxbg-proto" }
+
+[[bin]]
+name = "vt_parser"
+path = "fuzz_targets/vt_parser.rs"
+test = false
+doc = false
+bench = false

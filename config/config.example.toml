@@ -1,0 +1,31 @@
+[general]
+prefix = "C-b"
+scrollback_lines = 10000
+shell = "/bin/bash"
+
+[holder]
+ring_bytes = 4194304
+
+[status]
+enabled = true
+left = "{session} {windows}"
+right = "{host} {time}"
+
+[keybinds]
+detach = "d"
+new-window = "c"
+split-vertical = "%"
+split-horizontal = "\""
+close-pane = "x"
+focus-left = "Left"
+focus-right = "Right"
+focus-up = "Up"
+focus-down = "Down"
+resize-left = "C-Left"
+resize-right = "C-Right"
+resize-up = "C-Up"
+resize-down = "C-Down"
+zoom = "z"
+next-window = "n"
+prev-window = "p"
+copy-mode = "["

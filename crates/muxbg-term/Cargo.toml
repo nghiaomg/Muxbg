@@ -1,0 +1,13 @@
+[package]
+name = "muxbg-term"
+description = "VT terminal emulator, grid and scrollback for Muxbg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+muxbg-proto.workspace = true
+vte.workspace = true
+unicode-width.workspace = true
