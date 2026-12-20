@@ -68,7 +68,20 @@ pub fn accept_loop(
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(25));
             }
-            Err(_) => break,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::Interrupted
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => {
+                tracing::error!(%error, "holder accept failed");
+                break;
+            }
         }
     }
     if shutdown.load(Ordering::SeqCst) {

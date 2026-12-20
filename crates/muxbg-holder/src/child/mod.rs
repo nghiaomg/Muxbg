@@ -19,9 +19,19 @@ pub fn read_loop(mut reader: Box<dyn Read + Send>, hub: Arc<Hub>) {
 }
 
 pub fn wait_loop(mut child: Box<dyn Child + Send + Sync>, hub: Arc<Hub>, exited: Arc<AtomicBool>) {
-    let code = child.wait().ok().map(|status| status.exit_code() as i32);
+    let code = loop {
+        match child.wait() {
+            Ok(status) => break status.exit_code() as i32,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                tracing::error!(%error, "failed to wait for child");
+                return;
+            }
+        }
+    };
+    tracing::info!(code, "child exited");
     exited.store(true, Ordering::SeqCst);
-    hub.notify_exited(code);
+    hub.notify_exited(Some(code));
 }
 
 pub fn signal_group(group: Option<u32>, signal: i32) {

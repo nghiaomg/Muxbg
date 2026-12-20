@@ -89,6 +89,19 @@ fn output_survives_server_disconnect_and_replays() {
     let replayed = read_output(&mut second, "hello from holder");
     assert!(replayed.contains("hello from holder"));
 
-    write_frame(&mut second, &ServerToHolder::Shutdown).unwrap();
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "holder exited early; log:\n{}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
+    let shutdown = write_frame(&mut second, &ServerToHolder::Shutdown);
+    if shutdown.is_err() {
+        let _ = child.kill();
+    }
     let _ = child.wait();
+    assert!(
+        shutdown.is_ok(),
+        "holder closed the connection; log:\n{}",
+        std::fs::read_to_string(&log).unwrap_or_default()
+    );
 }

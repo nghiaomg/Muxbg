@@ -23,6 +23,7 @@ cleanup() {
 trap cleanup EXIT
 
 start_server() {
+    rm -f "$SOCKET"
     "$BIN/muxbg" server --foreground --socket "$SOCKET" >/dev/null 2>&1 &
     SERVER=$!
     for _ in $(seq 1 100); do
