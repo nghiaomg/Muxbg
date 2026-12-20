@@ -9,6 +9,7 @@ pub enum Request {
     },
     KillSession {
         name: Option<String>,
+        id: Option<u64>,
     },
     HasSession {
         name: String,
