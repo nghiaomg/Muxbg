@@ -10,7 +10,7 @@ use crate::cli::NewArgs;
 pub fn run(args: NewArgs) -> anyhow::Result<()> {
     let socket = args.socket.unwrap_or_else(paths::control_socket);
     let request = Request::NewSession {
-        name: args.session,
+        name: args.name.or(args.session),
         cwd: args.cwd.map(|cwd| cwd.to_string_lossy().into_owned()),
     };
     match send_with_autostart(&socket, request)? {

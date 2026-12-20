@@ -28,6 +28,8 @@ pub struct AttachArgs {
 
 #[derive(Debug, Args)]
 pub struct NewArgs {
+    #[arg(value_name = "NAME")]
+    pub name: Option<String>,
     #[arg(short = 's', long = "session")]
     pub session: Option<String>,
     #[arg(short = 'c', long = "cwd")]
@@ -118,6 +120,18 @@ mod tests {
             Some(Commands::New(args)) => {
                 assert_eq!(args.session.as_deref(), Some("dev"));
                 assert_eq!(args.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+            }
+            _ => panic!("expected new"),
+        }
+    }
+
+    #[test]
+    fn parses_new_with_positional_name() {
+        let cli = Cli::parse_from(["muxbg", "new", "ec"]);
+        match cli.command {
+            Some(Commands::New(args)) => {
+                assert_eq!(args.name.as_deref(), Some("ec"));
+                assert_eq!(args.session, None);
             }
             _ => panic!("expected new"),
         }
