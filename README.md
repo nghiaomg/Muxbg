@@ -76,15 +76,23 @@ fuzz/             cargo-fuzz target for the VT parser
 
 ## Install
 
-### Linux (release binary)
+### Linux and macOS (release binary)
 
-One command, always the latest GitHub release (Linux x86_64, glibc):
+One command, always the latest GitHub release:
 
 ```sh
-mkdir -p ~/.local/bin && curl -fsSL https://github.com/muxbg/muxbg/releases/latest/download/muxbg-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin && printf '\n  \033[1;36m▐█▛ muxbg\033[0m installed to ~/.local/bin\n  \033[2mrun:\033[0m muxbg\n\n'
+curl -fsSL https://raw.githubusercontent.com/nghiaomg/Muxbg/main/scripts/install-release.sh | sh
 ```
 
-Make sure `~/.local/bin` is on your `PATH`. The tarball contains `muxbg`, `muxbg-server` and `muxbg-holder`; a `.sha256` checksum is published next to it.
+The installer detects the OS and architecture, downloads the matching release asset with `curl` or `wget`, verifies the SHA-256 checksum when possible, and installs into `/usr/local/bin` for root or `~/.local/bin` otherwise. When there is no prebuilt binary for the platform it falls back to `cargo install` from source. Override the destination with `MUXBG_BIN_DIR`.
+
+The Linux x86_64 tarball can also be downloaded directly:
+
+```sh
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/nghiaomg/Muxbg/releases/latest/download/muxbg-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.local/bin
+```
+
+Make sure the install directory is on your `PATH`. The tarball contains `muxbg`, `muxbg-server` and `muxbg-holder`; a `.sha256` checksum is published next to it.
 
 ### Linux and macOS from source
 
