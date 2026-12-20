@@ -62,6 +62,7 @@ pub fn accept_loop(
         }
         match listener.accept() {
             Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
                 let context = context.clone();
                 thread::spawn(move || handle(stream, context));
             }
