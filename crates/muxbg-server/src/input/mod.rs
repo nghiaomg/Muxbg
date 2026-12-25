@@ -2,15 +2,19 @@ use muxbg_proto::key::{Key, KeyCode, Modifiers};
 
 pub fn encode_key(key: Key, application_cursor: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
-    let mut modifiers = key.modifiers;
-    if modifiers.contains(Modifiers::ALT) {
-        if let KeyCode::Char(c) = key.code {
-            bytes.push(0x1b);
-            encode_char(c, modifiers, &mut bytes);
-            return bytes;
-        }
+    let modifiers = key.modifiers;
+    // Keys without a modifier parameter carry Alt as a leading escape.
+    let takes_escape_prefix = matches!(
+        key.code,
+        KeyCode::Char(_)
+            | KeyCode::Enter
+            | KeyCode::Tab
+            | KeyCode::BackTab
+            | KeyCode::Backspace
+            | KeyCode::Esc
+    );
+    if takes_escape_prefix && modifiers.contains(Modifiers::ALT) {
         bytes.push(0x1b);
-        modifiers.insert(Modifiers::ALT);
     }
     match key.code {
         KeyCode::Char(c) => encode_char(c, modifiers, &mut bytes),
@@ -155,6 +159,17 @@ mod tests {
             encode_key(key(KeyCode::Char('x'), Modifiers::ALT), false),
             b"\x1bx"
         );
+    }
+
+    #[test]
+    fn alt_uses_one_escape_per_key() {
+        let alt = |code| encode_key(key(code, Modifiers::ALT), false);
+        assert_eq!(alt(KeyCode::Left), b"\x1b[1;3D");
+        assert_eq!(alt(KeyCode::PageUp), b"\x1b[5;3~");
+        assert_eq!(alt(KeyCode::F(1)), b"\x1b[1;3P");
+        assert_eq!(alt(KeyCode::F(5)), b"\x1b[15;3~");
+        assert_eq!(alt(KeyCode::Backspace), b"\x1b\x7f");
+        assert_eq!(alt(KeyCode::Enter), b"\x1b\r");
     }
 
     #[test]

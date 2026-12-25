@@ -11,6 +11,41 @@ export MUXBG_STATE_DIR="$TMP/state"
 export MUXBG_RUNTIME_DIR="$TMP/run"
 SOCKET="$TMP/run/muxbg.sock"
 SERVER=""
+PROBE="$TMP/probe"
+mkdir -p "$PROBE"
+
+# The pane shell hands the terminal to a second process, like a shell running an editor.
+cat >"$PROBE/shell.sh" <<PROBE_SHELL
+#!/usr/bin/env bash
+set -m
+"$PROBE/app.sh"
+PROBE_SHELL
+
+# The app asks for the cursor position once, then records every answer and redraw signal.
+cat >"$PROBE/app.sh" <<PROBE_APP
+#!/usr/bin/env bash
+trap 'echo winch >>"$PROBE/winch"' WINCH
+ps -o pgid= -p \$\$ >"$PROBE/group"
+ps -o pgid= -p \$PPID >"$PROBE/parent-group"
+stty raw -echo
+printf '\\033[6n'
+while true; do
+    if IFS= read -r -s -n 1 -t 1 byte; then
+        printf '%s' "\$byte" >>"$PROBE/input"
+    elif [ \$? -le 128 ]; then
+        exit 0  # the terminal is gone; a timeout or signal reports more than 128
+    fi
+done
+PROBE_APP
+
+chmod +x "$PROBE/shell.sh" "$PROBE/app.sh"
+: >"$PROBE/input"
+: >"$PROBE/winch"
+printf '[general]\nshell = "%s"\n' "$PROBE/shell.sh" >"$TMP/config.toml"
+
+count() {
+    wc -c <"$1" | tr -d ' '
+}
 
 cleanup() {
     if [ -n "$SERVER" ]; then
@@ -24,7 +59,7 @@ trap cleanup EXIT
 
 start_server() {
     rm -f "$SOCKET"
-    "$BIN/muxbg" server --foreground --socket "$SOCKET" >/dev/null 2>&1 &
+    "$BIN/muxbg" server --foreground --socket "$SOCKET" --config "$TMP/config.toml" >/dev/null 2>&1 &
     SERVER=$!
     for _ in $(seq 1 100); do
         if [ -S "$SOCKET" ]; then
@@ -45,6 +80,18 @@ if [ -z "$HOLDERS_BEFORE" ]; then
     exit 1
 fi
 echo "holders: $HOLDERS_BEFORE"
+
+sleep 2
+if [ "$(cat "$PROBE/group")" = "$(cat "$PROBE/parent-group")" ]; then
+    echo "probe did not get its own process group" >&2
+    exit 1
+fi
+INPUT_BEFORE="$(count "$PROBE/input")"
+WINCH_BEFORE="$(count "$PROBE/winch")"
+if [ "$INPUT_BEFORE" -eq 0 ]; then
+    echo "the live cursor query was not answered" >&2
+    exit 1
+fi
 
 echo "killing server with SIGKILL"
 kill -9 "$SERVER"
@@ -69,6 +116,18 @@ if [ "$HOLDERS_BEFORE" != "$HOLDERS_AFTER" ]; then
     exit 1
 fi
 echo "session reconciled with the same holders"
+
+sleep 2
+if [ "$(count "$PROBE/input")" -ne "$INPUT_BEFORE" ]; then
+    echo "replayed output was answered again: $(od -c "$PROBE/input")" >&2
+    exit 1
+fi
+echo "replay sent nothing to the pane"
+if [ "$(count "$PROBE/winch")" -le "$WINCH_BEFORE" ]; then
+    echo "the foreground program was not asked to redraw" >&2
+    exit 1
+fi
+echo "foreground program was asked to redraw"
 
 "$BIN/muxbg" kill-session -t chaos --socket "$SOCKET"
 echo "chaos test passed"

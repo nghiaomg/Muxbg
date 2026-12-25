@@ -97,6 +97,17 @@ pub fn accept_loop(
     }
 }
 
+/// Signals whatever owns the terminal now, such as an editor, not only the shell.
+fn nudge_foreground(context: &Context) {
+    let foreground = context
+        .master
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .process_group_leader()
+        .map(|pid| pid as u32);
+    child::nudge(foreground.or(context.group_leader));
+}
+
 fn handle(stream: UnixStream, context: Context) {
     let Ok(mut reader) = stream.try_clone() else {
         return;
@@ -147,9 +158,9 @@ fn handle(stream: UnixStream, context: Context) {
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let _ = master.resize(pty_size(size));
                 drop(master);
-                child::nudge(context.group_leader);
+                nudge_foreground(&context);
             }
-            Ok(ServerToHolder::Nudge) => child::nudge(context.group_leader),
+            Ok(ServerToHolder::Nudge) => nudge_foreground(&context),
             Ok(ServerToHolder::Shutdown) => {
                 context.shutdown.store(true, Ordering::SeqCst);
                 child::terminate(context.group_leader, context.exited.clone());

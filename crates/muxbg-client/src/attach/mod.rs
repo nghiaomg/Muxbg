@@ -65,6 +65,7 @@ async fn has_sessions(socket: &Path) -> bool {
 
 async fn query_sessions(socket: &Path) -> Option<Vec<SessionInfo>> {
     let stream = UnixStream::connect(socket).await.ok()?;
+    crate::check_server_owner(&stream).ok()?;
     let (mut reader, mut writer) = stream.into_split();
     write_frame(
         &mut writer,
@@ -114,6 +115,7 @@ async fn attach_loop(
     loop {
         let stream = match UnixStream::connect(&socket).await {
             Ok(stream) => {
+                crate::check_server_owner(&stream)?;
                 start_deadline = None;
                 stream
             }

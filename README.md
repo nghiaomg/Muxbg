@@ -211,7 +211,7 @@ The client watches the config file's modification time and reloads keybindings a
 - Control socket: `$XDG_RUNTIME_DIR/muxbg/muxbg.sock`
 - Holder sockets: `$XDG_RUNTIME_DIR/muxbg/panes/<pane-id>.sock`
 
-`MUXBG_STATE_DIR` and `MUXBG_RUNTIME_DIR` override the state and runtime directories.
+`MUXBG_STATE_DIR` and `MUXBG_RUNTIME_DIR` override the state and runtime directories. Without `XDG_RUNTIME_DIR` (always the case on macOS) sockets go to `/tmp/muxbg-<uid>`. The server refuses a runtime directory that another user owns or can write to, and the client refuses a server run by another user.
 
 For panes to survive a full logout (not just an SSH disconnect), keep the user manager alive:
 
@@ -245,7 +245,7 @@ Full-daemon chaos test on Linux:
 bash scripts/chaos.sh
 ```
 
-It starts a server in a temporary directory, creates a session, kills the server with `SIGKILL`, verifies the holder process is still alive, restarts the server, verifies the session is reconciled from state, then cleans up.
+It starts a server in a temporary directory, creates a session, kills the server with `SIGKILL`, verifies the holder process is still alive, restarts the server, verifies the session is reconciled from state, that the replayed output sent nothing to the pane and that the foreground program was asked to redraw, then cleans up.
 
 Type-check the Unix code from any platform:
 

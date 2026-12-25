@@ -72,13 +72,45 @@ pub enum DirError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("refusing to use {path}: it must be a directory that only you can write to")]
+    Unsafe { path: PathBuf },
 }
 
 pub fn ensure_dirs() -> Result<(), DirError> {
     create_private(&state_dir())?;
     create_private(&runtime_dir())?;
+    verify_private(&runtime_dir())?;
     create_private(&holder_dir())?;
+    verify_private(&holder_dir())?;
     create_private(&log_dir())?;
+    Ok(())
+}
+
+/// The effective user id, which owns the files and sockets this process creates.
+#[cfg(unix)]
+pub fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+/// Sockets may live under `/tmp`, where another user could have made the directory first.
+#[cfg(unix)]
+fn verify_private(path: &std::path::Path) -> Result<(), DirError> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = current_uid();
+    let own = std::fs::symlink_metadata(path).is_ok_and(|link| link.uid() == uid);
+    let private = std::fs::metadata(path)
+        .is_ok_and(|target| target.is_dir() && target.uid() == uid && target.mode() & 0o022 == 0);
+    if own && private {
+        Ok(())
+    } else {
+        Err(DirError::Unsafe {
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+#[cfg(not(unix))]
+fn verify_private(_path: &std::path::Path) -> Result<(), DirError> {
     Ok(())
 }
 
@@ -107,6 +139,27 @@ mod tests {
         assert!(state_file().ends_with("state.toml"));
         assert!(control_socket().ends_with("muxbg.sock"));
         assert!(holder_socket(7).ends_with("7.sock"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_or_foreign_directories_are_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("run");
+        std::fs::create_dir(&dir).unwrap();
+        let chmod = |mode| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        chmod(0o700);
+        assert!(verify_private(&dir).is_ok());
+        chmod(0o777);
+        assert!(verify_private(&dir).is_err());
+
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        assert!(verify_private(&file).is_err());
+        assert!(verify_private(&root.path().join("missing")).is_err());
     }
 
     #[test]

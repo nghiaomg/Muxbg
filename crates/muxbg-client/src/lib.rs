@@ -27,6 +27,17 @@ pub fn server_start_error(socket: &Path) -> String {
     )
 }
 
+/// Refuses a socket served by another user, who would otherwise receive every keystroke.
+#[cfg(unix)]
+fn check_server_owner(stream: &tokio::net::UnixStream) -> anyhow::Result<()> {
+    let owner = stream.peer_cred()?.uid();
+    anyhow::ensure!(
+        owner == muxbg_state::paths::current_uid(),
+        "refusing to use a muxbg server that belongs to user id {owner}"
+    );
+    Ok(())
+}
+
 #[cfg(unix)]
 pub fn run(options: ClientOptions) -> anyhow::Result<()> {
     attach::run(options, false)

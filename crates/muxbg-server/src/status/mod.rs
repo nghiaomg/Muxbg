@@ -75,6 +75,16 @@ pub fn expand(template: &str, session: &Session) -> String {
 }
 
 fn hostname() -> String {
+    // Shells rarely export HOSTNAME, so ask the system first.
+    #[cfg(unix)]
+    {
+        let mut buffer = [0u8; 256];
+        let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+        let name = buffer.split(|byte| *byte == 0).next().unwrap_or_default();
+        if result == 0 && !name.is_empty() {
+            return String::from_utf8_lossy(name).into_owned();
+        }
+    }
     std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "localhost".to_string())
@@ -125,6 +135,13 @@ mod tests {
         assert_eq!(expand("{panes}", &session), "2");
         assert!(expand("{windows}", &session).contains("0:shell"));
         assert!(!expand("{time}", &session).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn host_comes_from_the_system() {
+        let expected = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        assert_eq!(expand("{host}", &session()), expected.trim_end());
     }
 
     #[test]
