@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub mod clipboard;
 pub mod copy;
@@ -17,6 +17,14 @@ pub struct ClientOptions {
     pub session: Option<String>,
     pub socket: Option<PathBuf>,
     pub config_path: Option<PathBuf>,
+}
+
+pub fn server_start_error(socket: &Path) -> String {
+    format!(
+        "muxbg server did not start at {}\nrun `muxbg server --foreground` to see why, or check the logs in {}",
+        socket.display(),
+        muxbg_state::paths::log_dir().display()
+    )
 }
 
 #[cfg(unix)]

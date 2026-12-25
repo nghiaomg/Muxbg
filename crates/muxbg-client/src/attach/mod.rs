@@ -23,10 +23,13 @@ use crate::settings::Settings;
 use crate::welcome;
 use crate::ClientOptions;
 
+const SERVER_START_TIMEOUT: Duration = Duration::from_secs(5);
+
 enum Outcome {
     Detached,
     SessionEnded,
     Disconnected,
+    Rejected(String),
 }
 
 pub fn run(options: ClientOptions, guide: bool) -> anyhow::Result<()> {
@@ -107,17 +110,23 @@ async fn attach_loop(
 ) -> anyhow::Result<()> {
     let socket = options.socket.clone().unwrap_or_else(paths::control_socket);
     let mut session_name = options.session.clone();
-    let mut spawn_attempted = false;
+    let mut start_deadline: Option<Instant> = None;
     loop {
         let stream = match UnixStream::connect(&socket).await {
             Ok(stream) => {
-                spawn_attempted = false;
+                start_deadline = None;
                 stream
             }
             Err(_) => {
-                if !spawn_attempted {
-                    spawn_attempted = true;
-                    spawn_server(&options).await;
+                match start_deadline {
+                    None => {
+                        spawn_server(&options).await;
+                        start_deadline = Some(Instant::now() + SERVER_START_TIMEOUT);
+                    }
+                    Some(deadline) if Instant::now() >= deadline => {
+                        anyhow::bail!(crate::server_start_error(&socket));
+                    }
+                    Some(_) => {}
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
@@ -125,6 +134,7 @@ async fn attach_loop(
         };
         match run_connection(stream, &mut session_name, &mut settings, events).await? {
             Outcome::Detached | Outcome::SessionEnded => return Ok(()),
+            Outcome::Rejected(reason) => anyhow::bail!(reason),
             Outcome::Disconnected => {
                 draw_banner("muxbg: disconnected, reconnecting... (q to quit)")?;
                 if !wait_for_reconnect(&socket, events).await? {
@@ -346,6 +356,9 @@ async fn run_connection(
                         }
                     }
                     ServerMessage::Error { message: text } => {
+                        if !welcomed {
+                            return Ok(Outcome::Rejected(text));
+                        }
                         message = Some((text.clone(), Instant::now()));
                         if copy.is_none() {
                             if let Some(render) = &last_render {
@@ -354,10 +367,6 @@ async fn run_connection(
                             } else {
                                 draw_banner(&text)?;
                             }
-                        }
-                        if !welcomed {
-                            *session_name = None;
-                            return Ok(Outcome::Disconnected);
                         }
                     }
                     ServerMessage::Response(_) => {}

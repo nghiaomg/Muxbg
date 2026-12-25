@@ -141,7 +141,7 @@ impl Server {
                 let target_rect = window.layout.rect_of(target, area)?.rect;
                 let cwd = window
                     .pane(target)
-                    .map(|pane| pane.cwd.clone())
+                    .map(|pane| pane.working_dir())
                     .unwrap_or_default();
                 Some((area, target, target_rect, cwd, window.layout.clone()))
             })
@@ -186,8 +186,9 @@ impl Server {
             let status_height = crate::render::status_height(&self.config, session.size);
             let area = session.content_area(status_height);
             let cwd = session
-                .window()
-                .and_then(|window| window.panes.values().next().map(|pane| pane.cwd.clone()))
+                .active_pane()
+                .and_then(|id| session.pane(id))
+                .map(|pane| pane.working_dir())
                 .unwrap_or_default();
             (area.size(), cwd, session.windows.len())
         }) else {

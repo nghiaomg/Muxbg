@@ -34,7 +34,7 @@ fn send_with_autostart(socket: &Path, request: Request) -> anyhow::Result<Respon
             return Ok(response);
         }
     }
-    anyhow::bail!("server did not start at {}", socket.display())
+    anyhow::bail!(muxbg_client::server_start_error(socket))
 }
 
 fn start_server(socket: &Path) -> anyhow::Result<()> {

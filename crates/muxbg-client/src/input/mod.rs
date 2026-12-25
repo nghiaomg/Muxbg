@@ -84,6 +84,9 @@ pub fn action_command(action: KeyAction) -> Option<Command> {
         KeyAction::Zoom => Some(Command::Zoom),
         KeyAction::NextWindow => Some(Command::NextWindow { forward: true }),
         KeyAction::PrevWindow => Some(Command::NextWindow { forward: false }),
+        KeyAction::SelectWindow(index) => Some(Command::SelectWindow {
+            index: u32::from(index),
+        }),
     }
 }
 
@@ -134,6 +137,10 @@ mod tests {
             })
         );
         assert_eq!(action_command(KeyAction::Detach), None);
+        assert_eq!(
+            action_command(KeyAction::SelectWindow(3)),
+            Some(Command::SelectWindow { index: 3 })
+        );
         assert_eq!(
             action_command(KeyAction::FocusUp),
             Some(Command::Focus { dir: FocusDir::Up })

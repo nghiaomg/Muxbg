@@ -62,6 +62,13 @@ impl Pane {
         self.term.take_events()
     }
 
+    pub fn working_dir(&self) -> PathBuf {
+        self.holder
+            .pid()
+            .and_then(crate::cwd::current)
+            .unwrap_or_else(|| self.cwd.clone())
+    }
+
     pub fn resize(&mut self, size: Size) {
         if size == self.size {
             return;

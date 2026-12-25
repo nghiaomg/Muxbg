@@ -4,10 +4,12 @@ After=default.target
 
 [Service]
 Type=simple
-ExecStart=%h/.cargo/bin/muxbg-server --foreground
+ExecStart=/bin/sh -c 'for dir in "$$HOME/.local/bin" "$$HOME/.cargo/bin" /usr/local/bin; do [ -x "$$dir/muxbg-server" ] && exec "$$dir/muxbg-server" --foreground; done; echo "muxbg-server not found" >&2; exit 127'
 Restart=on-failure
 RestartSec=1
 KillSignal=SIGTERM
+# Signal the server only: the default would also kill the holders and their shells.
+KillMode=process
 
 [Install]
 WantedBy=default.target
