@@ -24,6 +24,14 @@ pub fn run(options: ServerOptions) -> anyhow::Result<()> {
     paths::ensure_dirs()?;
     let _guard = logging::init_file("server", &paths::log_dir(), options.foreground)?;
     logging::install_panic_hook();
+    let result = serve(options);
+    if let Err(error) = &result {
+        tracing::error!(error = %format!("{error:#}"), "server stopped with an error");
+    }
+    result
+}
+
+fn serve(options: ServerOptions) -> anyhow::Result<()> {
     let config = muxbg_config::load_or_default(options.config_path.as_deref())?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

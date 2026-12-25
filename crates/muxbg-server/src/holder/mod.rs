@@ -7,11 +7,21 @@ use tokio::sync::mpsc::Sender;
 #[derive(Clone, Debug)]
 pub struct HolderLink {
     sender: Sender<ServerToHolder>,
+    pid: Option<u32>,
 }
 
 impl HolderLink {
     pub fn new(sender: Sender<ServerToHolder>) -> Self {
-        Self { sender }
+        Self { sender, pid: None }
+    }
+
+    pub fn with_pid(mut self, pid: Option<u32>) -> Self {
+        self.pid = pid;
+        self
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
     }
 
     async fn send(&self, message: ServerToHolder) -> bool {
@@ -73,6 +83,11 @@ pub mod unix {
         core: mpsc::Sender<CoreEvent>,
     ) -> anyhow::Result<HolderLink> {
         let stream = UnixStream::connect(socket).await?;
+        let pid = stream
+            .peer_cred()
+            .ok()
+            .and_then(|credentials| credentials.pid())
+            .and_then(|pid| u32::try_from(pid).ok());
         let (mut reader, mut writer) = stream.into_split();
         let (sender, mut receiver) = mpsc::channel::<ServerToHolder>(HOLDER_QUEUE);
         tokio::spawn(async move {
@@ -129,7 +144,7 @@ pub mod unix {
             }
             let _ = core.send(CoreEvent::HolderGone { pane }).await;
         });
-        Ok(HolderLink::new(sender))
+        Ok(HolderLink::new(sender).with_pid(pid))
     }
 
     #[allow(clippy::too_many_arguments)]

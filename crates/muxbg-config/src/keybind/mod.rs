@@ -21,6 +21,7 @@ pub enum KeyAction {
     NextWindow,
     PrevWindow,
     CopyMode,
+    SelectWindow(u8),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -148,6 +149,11 @@ pub fn build_table(binds: &Keybinds) -> Result<KeyTable, Vec<(String, String, St
             Err(message) => errors.push((field.to_string(), spec.to_string(), message)),
         }
     }
+    // Appended last so that a configured binding on a digit wins.
+    entries.extend((0..=9u8).map(|index| {
+        let digit = char::from(b'0' + index);
+        (Key::char(digit), KeyAction::SelectWindow(index))
+    }));
     if errors.is_empty() {
         Ok(KeyTable { entries })
     } else {
@@ -203,6 +209,29 @@ mod tests {
         );
         assert_eq!(table.action_for(Key::char('d')), Some(KeyAction::Detach));
         assert_eq!(table.action_for(Key::char('q')), None);
+    }
+
+    #[test]
+    fn digits_select_windows() {
+        let table = build_table(&Keybinds::default()).unwrap();
+        assert_eq!(
+            table.action_for(Key::char('0')),
+            Some(KeyAction::SelectWindow(0))
+        );
+        assert_eq!(
+            table.action_for(Key::char('9')),
+            Some(KeyAction::SelectWindow(9))
+        );
+    }
+
+    #[test]
+    fn configured_digit_overrides_window_selection() {
+        let binds = Keybinds {
+            zoom: "1".to_string(),
+            ..Keybinds::default()
+        };
+        let table = build_table(&binds).unwrap();
+        assert_eq!(table.action_for(Key::char('1')), Some(KeyAction::Zoom));
     }
 
     #[test]

@@ -167,9 +167,12 @@ Prefix is `Ctrl-b`.
 | `prefix` `Ctrl-arrows` | resize pane |
 | `prefix` `z` | zoom pane |
 | `prefix` `n` / `p` | next / previous window |
+| `prefix` `0`–`9` | jump to the window with that number |
 | `prefix` `[` | copy mode |
 | `prefix` `d` | detach |
 | `prefix` `prefix` | send the prefix to the pane |
+
+On Linux, new panes and windows open in the current directory of the active pane. Elsewhere they reuse the directory that pane started in.
 
 Copy mode: `h j k l` / arrows to move, `v` or space to start a block selection, `y` or Enter to yank to the outer terminal clipboard (OSC 52), `q` or Esc to exit, `0` `$` `g` `G` for line edges, PageUp/PageDown to move by half a screen.
 
@@ -225,7 +228,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now muxbg
 ```
 
-`Restart=on-failure` restarts the server after a crash while holders keep the shells alive.
+The unit looks for `muxbg-server` in `~/.local/bin`, `~/.cargo/bin` and `/usr/local/bin`. `Restart=on-failure` restarts the server after a crash, and `KillMode=process` leaves the holders running so the shells stay alive. If you installed an older unit, copy it again and run `systemctl --user daemon-reload`.
 
 ## Testing
 
