@@ -15,6 +15,7 @@ pub fn send(socket: &Path, request: Request) -> anyhow::Result<Response> {
         .build()?;
     runtime.block_on(async {
         let stream = UnixStream::connect(socket).await?;
+        crate::check_server_owner(&stream)?;
         let (mut reader, mut writer) = stream.into_split();
         write_frame(
             &mut writer,

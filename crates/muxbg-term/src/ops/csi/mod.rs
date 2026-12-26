@@ -4,9 +4,20 @@ use crate::terminal::Terminal;
 
 impl Terminal {
     pub(crate) fn csi(&mut self, params: &Params, intermediates: &[u8], action: char) {
-        let private = intermediates.contains(&b'?');
-        let space = intermediates.contains(&b' ');
-        let greater = intermediates.contains(&b'>');
+        // A marker or intermediate byte makes this a different command from the plain one.
+        let known = match intermediates {
+            [] => true,
+            [b'?'] => matches!(action, 'h' | 'l' | 'n'),
+            [b'>'] => action == 'c',
+            [b' '] => action == 'q',
+            _ => false,
+        };
+        if !known {
+            return;
+        }
+        let private = intermediates == b"?";
+        let space = intermediates == b" ";
+        let greater = intermediates == b">";
         let first = param(params, 0);
         let second = param(params, 1);
         match action {
@@ -24,16 +35,8 @@ impl Terminal {
                     self.tab();
                 }
             }
-            'J' => {
-                if !private {
-                    self.erase_display(first);
-                }
-            }
-            'K' => {
-                if !private {
-                    self.erase_line(first);
-                }
-            }
+            'J' => self.erase_display(first),
+            'K' => self.erase_line(first),
             'L' => self.insert_lines(count(first)),
             'M' => self.delete_lines(count(first)),
             'P' => self.delete_chars(count(first)),
@@ -47,49 +50,29 @@ impl Terminal {
             }
             'a' => self.move_forward(count(first)),
             'b' => self.repeat_last(count(first)),
-            'c' => {
-                if !private {
-                    self.device_attributes(greater);
-                }
-            }
+            'c' => self.device_attributes(greater),
             'd' => self.vertical_absolute(first),
             'e' => self.move_down(count(first)),
-            'g' => {
-                if !private {
-                    match first {
-                        0 => {
-                            let col = self.screen().cursor.col;
-                            self.tabs.clear(col);
-                        }
-                        3 => self.tabs.clear_all(),
-                        _ => {}
-                    }
+            'g' => match first {
+                0 => {
+                    let col = self.screen().cursor.col;
+                    self.tabs.clear(col);
                 }
-            }
+                3 => self.tabs.clear_all(),
+                _ => {}
+            },
             'h' => self.set_modes(params, private, true),
             'l' => self.set_modes(params, private, false),
-            'm' => {
-                if !private {
-                    self.sgr(params);
-                }
-            }
+            'm' => self.sgr(params),
             'n' => self.device_status(first, private),
             'q' => {
                 if space {
                     self.cursor_style = crate::terminal::CursorStyle::from_decscusr(first);
                 }
             }
-            'r' => {
-                if !private {
-                    self.set_scroll_region(first, second);
-                }
-            }
-            's' => {
-                if !private {
-                    self.save_cursor();
-                }
-            }
-            'u' if !private => self.restore_cursor(),
+            'r' => self.set_scroll_region(first, second),
+            's' => self.save_cursor(),
+            'u' => self.restore_cursor(),
             _ => {}
         }
     }
@@ -176,6 +159,18 @@ mod tests {
         assert_eq!(term.screen().cursor.col, 16);
         term.advance(b"\x1b[Z");
         assert_eq!(term.screen().cursor.col, 0);
+    }
+
+    #[test]
+    fn marked_sequences_do_not_run_the_plain_command() {
+        let mut term = terminal(10, 3);
+        feed_line(&mut term, "hello");
+        term.advance(b"\x1b[s\x1b[3;4H");
+        // Kitty keyboard push, pop and set, then XTSMGRAPHICS and a title mode.
+        term.advance(b"\x1b[>1u\x1b[<u\x1b[=5u\x1b[?2;1;0S\x1b[>2T");
+        assert_eq!(term.screen().cursor.row, 2);
+        assert_eq!(term.screen().cursor.col, 3);
+        assert_eq!(line_text(&term, 0), "hello");
     }
 
     #[test]

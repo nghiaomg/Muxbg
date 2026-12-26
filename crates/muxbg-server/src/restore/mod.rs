@@ -64,6 +64,7 @@ impl Server {
                         self.config.scrollback_lines(),
                     );
                     pane.title = pane_snapshot.title;
+                    pane.replaying = true;
                     panes.insert(pane.id, pane);
                 }
                 if panes.is_empty() {

@@ -211,7 +211,10 @@ impl Server {
             }
             CoreEvent::HolderReplayDone { pane, next_seq } => {
                 tracing::debug!(pane = %pane, next_seq, "holder replay complete");
-                let target = self.pane(pane).map(|pane| (pane.holder.clone(), pane.size));
+                let target = self.pane_mut(pane).map(|pane| {
+                    pane.replaying = false;
+                    (pane.holder.clone(), pane.size)
+                });
                 if let Some((link, size)) = target {
                     link.nudge().await;
                     link.resize(size).await;

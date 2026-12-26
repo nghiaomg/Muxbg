@@ -17,6 +17,8 @@ pub struct Pane {
     pub last_seq: u64,
     pub alive: bool,
     pub disconnected: bool,
+    /// Set while the next output is history that an earlier server already acted on.
+    pub replaying: bool,
 }
 
 impl Pane {
@@ -39,6 +41,7 @@ impl Pane {
             last_seq: 0,
             alive: true,
             disconnected: false,
+            replaying: false,
         }
     }
 
@@ -59,7 +62,12 @@ impl Pane {
         self.last_seq = seq + data.len() as u64;
         self.term.advance(data);
         self.title = self.term.title().to_string();
-        self.term.take_events()
+        let events = self.term.take_events();
+        // The holder sends its history as a single message.
+        if std::mem::take(&mut self.replaying) {
+            return Vec::new();
+        }
+        events
     }
 
     pub fn working_dir(&self) -> PathBuf {
@@ -124,6 +132,18 @@ pub(crate) mod tests {
             .map(|col| pane.term.screen().cell(0, col).symbol)
             .collect();
         assert_eq!(text, "abcde");
+    }
+
+    #[test]
+    fn replayed_queries_are_not_answered() {
+        let mut pane = pane(1, 10, 3);
+        pane.replaying = true;
+        assert!(pane.feed(0, b"\x1b[6n").is_empty());
+        assert!(!pane.replaying);
+        assert!(matches!(
+            pane.feed(4, b"\x1b[6n").as_slice(),
+            [TerminalEvent::Response(_)]
+        ));
     }
 
     #[test]

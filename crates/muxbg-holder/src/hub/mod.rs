@@ -48,6 +48,9 @@ impl Hub {
             }
             let _ = sender.try_send(HolderToServer::Output { seq, data });
         }
+        let _ = sender.try_send(HolderToServer::Replay {
+            next_seq: ring.total(),
+        });
         let mut subscribers = locked(&self.subscribers);
         subscribers.add(sender)
     }
@@ -89,6 +92,10 @@ mod tests {
             }
             other => panic!("unexpected message: {other:?}"),
         }
+        assert_eq!(
+            receiver.try_recv().unwrap(),
+            HolderToServer::Replay { next_seq: 5 }
+        );
         hub.publish(b" world");
         match receiver.try_recv().unwrap() {
             HolderToServer::Output { seq, data } => {
@@ -129,6 +136,10 @@ mod tests {
         let hub = Hub::new(1024);
         let (sender, receiver) = sync_channel(16);
         hub.subscribe(None, sender);
+        assert_eq!(
+            receiver.try_recv().unwrap(),
+            HolderToServer::Replay { next_seq: 0 }
+        );
         hub.notify_exited(Some(1));
         match receiver.try_recv().unwrap() {
             HolderToServer::Exited { code } => assert_eq!(code, Some(1)),
