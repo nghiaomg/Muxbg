@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-client"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "crossterm",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-config"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "dirs",
  "muxbg-proto",
@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-holder"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-layout"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "muxbg-proto",
  "serde",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-proto"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "postcard",
  "serde",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-pty"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "muxbg-proto",
@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-server"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-state"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "dirs",
  "libc",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "muxbg-term"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "muxbg-proto",
  "unicode-width",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "toml",
