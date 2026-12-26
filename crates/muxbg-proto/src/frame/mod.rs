@@ -26,6 +26,15 @@ impl PaneFrame {
     }
 }
 
+/// A line of a pane's history or screen, as copy mode reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyLine {
+    /// Trailing blanks are left out unless the line is `wrapped`.
+    pub cells: Vec<Cell>,
+    /// The text goes on in the next line without a line break.
+    pub wrapped: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Render {
     pub size: Size,

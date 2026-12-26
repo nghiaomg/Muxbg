@@ -50,11 +50,19 @@ pub struct ClientHandle {
     pub mouse_grab: Option<PaneId>,
     /// DECSCUSR number last sent to the client, 0 being its terminal's own.
     pub cursor_style: u8,
+    /// The latest frame did not fit in the queue and still has to be sent.
+    pub stale: bool,
 }
 
 impl ClientHandle {
     pub fn try_send(&self, message: ServerMessage) {
         let _ = self.out.try_send(message);
+    }
+
+    /// Sends the current frame. A full queue marks the client so that a later
+    /// frame follows, even if nothing else changes.
+    pub fn send_frame(&mut self, frame: impl FnOnce() -> ServerMessage) {
+        self.stale = self.out.capacity() == 0 || self.out.try_send(frame()).is_err();
     }
 
     pub fn send_critical(&self, message: ServerMessage) {
@@ -68,5 +76,34 @@ impl ClientHandle {
             }
             Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_frame_is_remembered_until_one_fits() {
+        let (out, mut queue) = mpsc::channel(1);
+        let mut client = ClientHandle {
+            id: ClientId(1),
+            session: None,
+            size: Size::new(80, 24),
+            out,
+            attached: true,
+            revision: 1,
+            mouse_grab: None,
+            cursor_style: 0,
+            stale: false,
+        };
+        client.send_frame(|| ServerMessage::Bell);
+        assert!(!client.stale);
+        client.send_frame(|| ServerMessage::Detached);
+        assert!(client.stale);
+        assert_eq!(queue.try_recv().ok(), Some(ServerMessage::Bell));
+        client.send_frame(|| ServerMessage::Detached);
+        assert!(!client.stale);
+        assert_eq!(queue.try_recv().ok(), Some(ServerMessage::Detached));
     }
 }

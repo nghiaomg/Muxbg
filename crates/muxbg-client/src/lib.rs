@@ -4,6 +4,7 @@ pub mod clipboard;
 pub mod copy;
 pub mod guard;
 pub mod input;
+pub mod prompt;
 pub mod render;
 pub mod settings;
 pub mod welcome;

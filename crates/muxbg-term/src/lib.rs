@@ -1,4 +1,5 @@
 pub mod charset;
+pub mod copy;
 pub mod grid;
 pub mod modes;
 pub mod ops;

@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::Command;
-use crate::frame::Render;
+use crate::frame::{CopyLine, Render};
 use crate::geometry::Size;
+use crate::ids::PaneId;
 use crate::key::Key;
 use crate::mouse::Mouse;
 use crate::request::Request;
@@ -43,6 +44,8 @@ pub enum ClientMessage {
     Revision {
         revision: u16,
     },
+    /// Asks for the active pane's history and screen.
+    CopyRequest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,5 +68,11 @@ pub enum ServerMessage {
     /// DECSCUSR number, sent only to clients that announced a revision.
     CursorStyle {
         style: u8,
+    },
+    /// Answer to `CopyRequest`. `top` is the index of the first line on screen.
+    CopyBuffer {
+        pane: PaneId,
+        lines: Vec<CopyLine>,
+        top: u32,
     },
 }

@@ -51,7 +51,7 @@ When the server restarts it loads `state.toml`, reconnects to every holder socke
 
 ## Not in v1
 
-Windows runtime, full tmux command compatibility, a plugin system, Sixel / Kitty graphics, scrolling inside copy mode (copy mode works on the captured frame), server-side multi-client sizing (the most recently attached client's size wins).
+Windows runtime, full tmux command compatibility, a plugin system, Sixel / Kitty graphics, server-side multi-client sizing (the most recently attached client's size wins).
 
 ## Layout
 
@@ -172,12 +172,16 @@ Prefix is `Ctrl-b`.
 | `prefix` `n` / `p` | next / previous window |
 | `prefix` `0`–`9` | jump to the window with that number |
 | `prefix` `[` | copy mode |
+| `prefix` `,` | rename the window |
+| `prefix` `$` | rename the session |
 | `prefix` `d` | detach |
 | `prefix` `prefix` | send the prefix to the pane |
 
 On Linux, new panes and windows open in the current directory of the active pane. Elsewhere they reuse the directory that pane started in.
 
-Copy mode: `h j k l` / arrows to move, `v` or space to start a block selection, `y` or Enter to yank to the outer terminal clipboard (OSC 52), `q` or Esc to exit, `0` `$` `g` `G` for line edges, PageUp/PageDown to move by half a screen.
+Copy mode works on the active pane and reaches back through its scrollback: `h j k l` / arrows or the mouse wheel to move, `g` / `G` for the oldest and newest line, `0` / `$` for the ends of a line, PageUp/PageDown to move by half a pane. `v` or space starts a selection that follows the text, `r` turns it into a rectangle, `y` or Enter yanks to the outer terminal clipboard (OSC 52), and `q` or Esc exits. Without a selection, `y` takes the whole line under the cursor. Full-screen programs have no scrollback, so only their screen can be copied.
+
+The rename prompts take the new name on the status line: Enter accepts it, Esc cancels. Session names have to be unique.
 
 ## Mouse
 

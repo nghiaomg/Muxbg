@@ -51,6 +51,8 @@ pub struct Keybinds {
     pub next_window: String,
     pub prev_window: String,
     pub copy_mode: String,
+    pub rename_window: String,
+    pub rename_session: String,
 }
 
 impl Default for General {
@@ -101,6 +103,8 @@ impl Default for Keybinds {
             next_window: "n".to_string(),
             prev_window: "p".to_string(),
             copy_mode: "[".to_string(),
+            rename_window: ",".to_string(),
+            rename_session: "$".to_string(),
         }
     }
 }
