@@ -101,6 +101,7 @@ impl Server {
                     session_snapshot.size
                 },
                 clients: Vec::new(),
+                held_since: None,
             };
             if self.default_session.is_none() {
                 self.default_session = Some(session.id);

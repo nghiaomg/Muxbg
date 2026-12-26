@@ -1,9 +1,10 @@
 use muxbg_proto::client::{Input, ServerMessage};
 use muxbg_proto::geometry::Size;
 use muxbg_proto::ids::{ClientId, SessionId};
+use muxbg_proto::mouse::{Mouse, MouseKind};
 use muxbg_proto::request::Request;
 use muxbg_proto::response::{Response, SessionInfo};
-use muxbg_proto::version::PROTOCOL_VERSION;
+use muxbg_proto::version::ATTACH_REVISION;
 
 use crate::input;
 use crate::runtime::Server;
@@ -99,7 +100,7 @@ impl Server {
         self.send_to_client(
             id,
             ServerMessage::Welcome {
-                version: PROTOCOL_VERSION,
+                version: ATTACH_REVISION,
                 session: name,
             },
         );
@@ -132,7 +133,63 @@ impl Server {
         self.touch();
     }
 
+    async fn handle_mouse(&mut self, id: ClientId, mouse: Mouse) {
+        let Some(client) = self.clients.get(&id) else {
+            return;
+        };
+        // A drag stays with the pane it started in, even when the pointer leaves it.
+        let grabbed = match mouse.kind {
+            MouseKind::Drag(_) | MouseKind::Release(_) => match client.mouse_grab {
+                Some(pane) => Some(pane),
+                None => return,
+            },
+            _ => None,
+        };
+        let Some(session) = client.session.and_then(|id| self.sessions.get_mut(&id)) else {
+            return;
+        };
+        let status_height = crate::render::status_height(&self.config, session.size);
+        let area = session.content_area(status_height);
+        let Some(window) = session.window_mut() else {
+            return;
+        };
+        let Some((pane_id, col, row)) = window.locate(area, mouse.col, mouse.row, grabbed) else {
+            return;
+        };
+        let pressed = matches!(mouse.kind, MouseKind::Press(_));
+        let focus_changed =
+            pressed && window.active_pane() != Some(pane_id) && window.layout.set_active(pane_id);
+        let Some(pane) = window.pane_mut(pane_id) else {
+            return;
+        };
+        let effect = input::route_mouse(&pane.term, mouse.kind, col, row, mouse.modifiers);
+        let link = pane.holder.clone();
+        if let input::MouseEffect::History(lines) = effect {
+            pane.term.scroll(lines);
+            self.dirty = true;
+        }
+        if focus_changed {
+            self.dirty = true;
+            self.touch();
+        }
+        if let Some(client) = self.clients.get_mut(&id) {
+            match mouse.kind {
+                MouseKind::Press(_) => client.mouse_grab = Some(pane_id),
+                MouseKind::Release(_) => client.mouse_grab = None,
+                _ => {}
+            }
+        }
+        if let input::MouseEffect::Send(bytes) = effect {
+            link.input(bytes).await;
+        }
+    }
+
     pub(crate) async fn handle_input(&mut self, id: ClientId, input: Input) {
+        // The pointer picks its own pane, and most motion changes nothing on screen.
+        if let Input::Mouse(mouse) = input {
+            self.handle_mouse(id, mouse).await;
+            return;
+        }
         let Some(session_id) = self.clients.get(&id).and_then(|client| client.session) else {
             return;
         };
@@ -144,6 +201,7 @@ impl Server {
             return;
         };
         match input {
+            Input::Mouse(_) => {}
             Input::Scroll { up, lines } => {
                 if let Some(pane) = self.pane_mut(pane_id) {
                     let delta = if up { lines as i32 } else { -(lines as i32) };

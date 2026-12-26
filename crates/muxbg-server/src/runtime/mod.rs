@@ -6,6 +6,7 @@ use muxbg_config::Config;
 use muxbg_proto::client::{ClientMessage, ServerMessage};
 use muxbg_proto::geometry::Size;
 use muxbg_proto::ids::{ClientId, PaneId, SessionId};
+use muxbg_proto::version::MOUSE_AND_CURSOR;
 use muxbg_state::{logging, paths, Saver, StateStore};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
@@ -272,8 +273,8 @@ impl Server {
 
     fn on_tick(&mut self) {
         if self.dirty {
-            self.render_clients();
-            self.dirty = false;
+            // Stay dirty while a frame is held back.
+            self.dirty = !self.render_clients();
         }
         if self.saver.take_due() {
             self.save_now();
@@ -292,6 +293,9 @@ impl Server {
                 size: Size::new(80, 24),
                 out,
                 attached: false,
+                revision: 1,
+                mouse_grab: None,
+                cursor_style: 0,
             },
         );
     }
@@ -320,6 +324,11 @@ impl Server {
             ClientMessage::Input { input } => self.handle_input(id, input).await,
             ClientMessage::Command { command } => self.handle_command(id, command).await,
             ClientMessage::Detach => self.detach_client(id),
+            ClientMessage::Revision { revision } => {
+                if let Some(client) = self.clients.get_mut(&id) {
+                    client.revision = revision;
+                }
+            }
         }
     }
 
@@ -387,19 +396,45 @@ impl Server {
             .find_map(|session| session.pane_mut(id))
     }
 
-    pub(crate) fn render_clients(&self) {
-        for client in self.clients.values().filter(|client| client.attached) {
+    /// Returns `false` when a session's frame was held back.
+    pub(crate) fn render_clients(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let held: Vec<SessionId> = self
+            .sessions
+            .values_mut()
+            .filter_map(|session| session.hold_frame(now).then_some(session.id))
+            .collect();
+        for client in self.clients.values_mut().filter(|client| client.attached) {
             let Some(session_id) = client.session else {
                 continue;
             };
+            if held.contains(&session_id) {
+                continue;
+            }
             let Some(session) = self.sessions.get(&session_id) else {
                 continue;
             };
+            if client.revision >= MOUSE_AND_CURSOR {
+                let style = session
+                    .active_pane()
+                    .and_then(|pane| session.pane(pane))
+                    .and_then(|pane| pane.term.cursor_style())
+                    .map_or(0, |style| style.decscusr());
+                if style != client.cursor_style
+                    && client
+                        .out
+                        .try_send(ServerMessage::CursorStyle { style })
+                        .is_ok()
+                {
+                    client.cursor_style = style;
+                }
+            }
             client.try_send(ServerMessage::Render(crate::render::render_session(
                 session,
                 &self.config,
             )));
         }
+        held.is_empty()
     }
 
     pub(crate) async fn resize_session(&mut self, session_id: SessionId) {

@@ -1,4 +1,117 @@
 use muxbg_proto::key::{Key, KeyCode, Modifiers};
+use muxbg_proto::mouse::{MouseButton, MouseKind};
+use muxbg_term::{MouseModes, Terminal};
+
+const WHEEL_LINES: usize = 3;
+
+/// What a mouse event over a pane does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MouseEffect {
+    /// Bytes for the program in the pane.
+    Send(Vec<u8>),
+    /// Lines to move through the pane's history, positive towards older.
+    History(i32),
+    Ignore,
+}
+
+/// `col` and `row` are zero-based and relative to the pane.
+pub fn route_mouse(
+    term: &Terminal,
+    kind: MouseKind,
+    col: u16,
+    row: u16,
+    modifiers: Modifiers,
+) -> MouseEffect {
+    let modes = term.modes().mouse;
+    // While history is on screen, the pointer is not over what the program drew.
+    if term.scroll_offset() == 0 && modes.enabled() {
+        return mouse_report(modes, kind, col, row, modifiers)
+            .map_or(MouseEffect::Ignore, MouseEffect::Send);
+    }
+    let older = match kind {
+        MouseKind::ScrollUp => true,
+        MouseKind::ScrollDown => false,
+        _ => return MouseEffect::Ignore,
+    };
+    if term.alternate_screen() {
+        // A full-screen program has no history here, so the wheel moves inside it.
+        let code = if older { KeyCode::Up } else { KeyCode::Down };
+        let key = Key::new(code, Modifiers::empty());
+        MouseEffect::Send(encode_key(key, term.application_cursor()).repeat(WHEEL_LINES))
+    } else {
+        let lines = WHEEL_LINES as i32;
+        MouseEffect::History(if older { lines } else { -lines })
+    }
+}
+
+/// The report in the encoding the program chose, or `None` when its mode skips the event.
+fn mouse_report(
+    modes: MouseModes,
+    kind: MouseKind,
+    col: u16,
+    row: u16,
+    modifiers: Modifiers,
+) -> Option<Vec<u8>> {
+    let wanted = match kind {
+        _ if modes.any => true,
+        _ if modes.button => kind != MouseKind::Move,
+        _ if modes.normal => !matches!(kind, MouseKind::Move | MouseKind::Drag(_)),
+        _ => matches!(kind, MouseKind::Press(_)),
+    };
+    if !wanted {
+        return None;
+    }
+    let button = |button| match button {
+        MouseButton::Left => 0,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+    };
+    let mut code: u32 = match kind {
+        MouseKind::Press(pressed) | MouseKind::Release(pressed) => button(pressed),
+        MouseKind::Drag(held) => 32 + button(held),
+        MouseKind::Move => 35,
+        MouseKind::ScrollUp => 64,
+        MouseKind::ScrollDown => 65,
+        MouseKind::ScrollLeft => 66,
+        MouseKind::ScrollRight => 67,
+    };
+    // X10 reports carry no modifiers.
+    if modes.any || modes.button || modes.normal {
+        for (modifier, bit) in [
+            (Modifiers::SHIFT, 4),
+            (Modifiers::ALT, 8),
+            (Modifiers::CTRL, 16),
+        ] {
+            if modifiers.contains(modifier) {
+                code += bit;
+            }
+        }
+    }
+    let release = matches!(kind, MouseKind::Release(_));
+    let (x, y) = (u32::from(col) + 1, u32::from(row) + 1);
+    if modes.sgr {
+        let end = if release { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{code};{x};{y}{end}").into_bytes());
+    }
+    // The other encodings cannot say which button was released.
+    if release {
+        code = code - (code & 3) + 3;
+    }
+    if modes.urxvt {
+        return Some(format!("\x1b[{};{x};{y}M", code + 32).into_bytes());
+    }
+    let mut bytes = b"\x1b[M".to_vec();
+    for value in [code + 32, x + 32, y + 32] {
+        if modes.utf8 {
+            let mut buffer = [0u8; 4];
+            let text = char::from_u32(value)?.encode_utf8(&mut buffer);
+            bytes.extend_from_slice(text.as_bytes());
+        } else {
+            bytes.push(u8::try_from(value).ok()?);
+        }
+    }
+    Some(bytes)
+}
 
 pub fn encode_key(key: Key, application_cursor: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -216,5 +329,79 @@ mod tests {
         );
         assert_eq!(encode_key(Key::plain(KeyCode::Tab), false), b"\t");
         assert_eq!(encode_key(Key::plain(KeyCode::Esc), false), vec![0x1b]);
+    }
+}
+
+#[cfg(test)]
+mod mouse_tests {
+    use super::*;
+
+    const LEFT: MouseKind = MouseKind::Press(MouseButton::Left);
+
+    fn term(setup: &[u8]) -> Terminal {
+        let mut term = Terminal::new(muxbg_proto::geometry::Size::new(20, 4), 100);
+        term.advance(setup);
+        term
+    }
+
+    fn route(term: &Terminal, kind: MouseKind) -> MouseEffect {
+        route_mouse(term, kind, 4, 2, Modifiers::empty())
+    }
+
+    fn sent(bytes: &[u8]) -> MouseEffect {
+        MouseEffect::Send(bytes.to_vec())
+    }
+
+    #[test]
+    fn sgr_reports_press_release_and_wheel() {
+        let term = term(b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(route(&term, LEFT), sent(b"\x1b[<0;5;3M"));
+        let release = MouseKind::Release(MouseButton::Right);
+        assert_eq!(route(&term, release), sent(b"\x1b[<2;5;3m"));
+        assert_eq!(route(&term, MouseKind::ScrollDown), sent(b"\x1b[<65;5;3M"));
+    }
+
+    #[test]
+    fn legacy_reports_are_offset_bytes() {
+        let term = term(b"\x1b[?1000h");
+        assert_eq!(route(&term, LEFT), sent(b"\x1b[M %#"));
+        let release = MouseKind::Release(MouseButton::Right);
+        assert_eq!(route(&term, release), sent(b"\x1b[M#%#"));
+    }
+
+    #[test]
+    fn each_mode_reports_only_its_events() {
+        let drag = MouseKind::Drag(MouseButton::Left);
+        let normal = term(b"\x1b[?1000h");
+        assert_eq!(route(&normal, drag), MouseEffect::Ignore);
+        let button = term(b"\x1b[?1002h\x1b[?1006h");
+        assert_eq!(route(&button, drag), sent(b"\x1b[<32;5;3M"));
+        assert_eq!(route(&button, MouseKind::Move), MouseEffect::Ignore);
+        let any = term(b"\x1b[?1003h\x1b[?1006h");
+        assert_eq!(route(&any, MouseKind::Move), sent(b"\x1b[<35;5;3M"));
+    }
+
+    #[test]
+    fn wheel_without_mouse_mode_moves_history_or_the_program() {
+        assert_eq!(
+            route(&term(b""), MouseKind::ScrollUp),
+            MouseEffect::History(3)
+        );
+        assert_eq!(route(&term(b""), LEFT), MouseEffect::Ignore);
+        let full_screen = term(b"\x1b[?1049h");
+        assert_eq!(
+            route(&full_screen, MouseKind::ScrollDown),
+            sent(b"\x1b[B\x1b[B\x1b[B")
+        );
+    }
+
+    #[test]
+    fn scrolled_back_pane_keeps_the_wheel() {
+        let mut term = term(b"1\r\n2\r\n3\r\n4\r\n5\x1b[?1000h");
+        term.scroll(1);
+        assert_eq!(
+            route(&term, MouseKind::ScrollDown),
+            MouseEffect::History(-3)
+        );
     }
 }

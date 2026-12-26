@@ -5,7 +5,7 @@ use crate::terminal::{CursorStyle, Terminal};
 pub struct View {
     pub lines: Vec<Row>,
     pub cursor: Option<(u16, u16)>,
-    pub cursor_style: CursorStyle,
+    pub cursor_style: Option<CursorStyle>,
     pub scroll_offset: usize,
     pub max_scroll: usize,
     pub alt_screen: bool,
@@ -16,7 +16,7 @@ impl Terminal {
         let rows = self.size.rows as usize;
         let cols = self.size.cols as usize;
         let scrollback_len = self.scrollback.len();
-        let offset = self.scroll_offset.min(scrollback_len);
+        let offset = self.scroll_offset();
         let start = scrollback_len - offset;
         let mut lines = Vec::with_capacity(rows);
         for index in start..start + rows {
@@ -63,6 +63,17 @@ mod tests {
         let view = term.view();
         assert_eq!(view.lines.len(), 3);
         assert_eq!(view.cursor, Some((0, 5)));
+    }
+
+    #[test]
+    fn full_screen_view_never_shows_history() {
+        let mut term = terminal(10, 2);
+        feed_line(&mut term, "one\r\ntwo\r\nthree");
+        term.scroll(1);
+        term.advance(b"\x1b[?1049h\x1b[Happ");
+        term.scroll(1);
+        assert_eq!(term.view().scroll_offset, 0);
+        assert_eq!(term.view().lines[0].cells[0].symbol, 'a');
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod holder;
 pub mod ids;
 pub mod key;
+pub mod mouse;
 pub mod request;
 pub mod response;
 pub mod server;

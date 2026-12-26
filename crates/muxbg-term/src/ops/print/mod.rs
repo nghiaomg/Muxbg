@@ -1,5 +1,5 @@
 use muxbg_proto::cell::Cell;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::terminal::Terminal;
 
@@ -47,17 +47,12 @@ impl Terminal {
                 .row_mut(row)
                 .insert_cells(col as usize, width as usize, fill);
         } else {
-            let old = self.screen().cell(row, col).clone();
-            if old.is_continuation() && col > 0 {
+            if self.screen().cell(row, col).is_continuation() && col > 0 {
                 self.screen_mut()
                     .row_mut(row)
                     .erase((col - 1) as usize..col as usize, Cell::blank());
             }
-            if unicode_width::UnicodeWidthChar::width(old.symbol).unwrap_or(0) == 2 {
-                self.screen_mut()
-                    .row_mut(row)
-                    .erase((col + 1) as usize..(col + 2) as usize, Cell::blank());
-            }
+            self.clear_orphan(row, col + width);
         }
         let cell = self.pen.cell(c);
         let bg = self.pen.bg;
@@ -88,6 +83,46 @@ impl Terminal {
             col
         };
         self.screen_mut().cell_mut(row, target).push_combining(c);
+        // VS16 asks for emoji presentation, which takes two columns.
+        if c == '\u{fe0f}' {
+            self.widen(row, target);
+        }
+    }
+
+    fn widen(&mut self, row: u16, col: u16) {
+        let cursor = self.screen().cursor;
+        // Only the character just printed, with room left beside it, can grow.
+        if cursor.row != row || cursor.col != col + 1 || cursor.pending_wrap {
+            return;
+        }
+        let cell = self.screen().cell(row, col);
+        if UnicodeWidthStr::width(cell.text().as_str()) != 2 {
+            return;
+        }
+        let bg = cell.bg;
+        if self.modes.insert {
+            let fill = self.pen.erase_cell();
+            self.screen_mut()
+                .row_mut(row)
+                .insert_cells(col as usize + 1, 1, fill);
+        } else {
+            self.clear_orphan(row, col + 2);
+        }
+        *self.screen_mut().cell_mut(row, col + 1) = Cell::continuation(bg);
+        let cols = self.size.cols;
+        let cursor = &mut self.screen_mut().cursor;
+        cursor.col += 1;
+        if cursor.col >= cols {
+            cursor.col = cols - 1;
+            cursor.pending_wrap = true;
+        }
+    }
+
+    /// Blanks the second half of a wide character whose first half is being replaced.
+    fn clear_orphan(&mut self, row: u16, col: u16) {
+        if col < self.size.cols && self.screen().cell(row, col).is_continuation() {
+            *self.screen_mut().cell_mut(row, col) = Cell::blank();
+        }
     }
 
     pub(crate) fn repeat_last(&mut self, count: u16) {
@@ -181,6 +216,40 @@ mod tests {
         term.advance(b"\x1b[1Gx");
         assert_eq!(term.screen().cell(0, 0).symbol, 'x');
         assert!(term.screen().cell(0, 1).is_blank());
+    }
+
+    #[test]
+    fn emoji_presentation_takes_two_columns() {
+        let mut term = terminal(8, 2);
+        feed_line(&mut term, "\u{2764}\u{fe0f}ab");
+        assert!(term.screen().cell(0, 1).is_continuation());
+        assert_eq!(term.screen().cell(0, 2).symbol, 'a');
+        assert_eq!(term.screen().cursor.col, 4);
+    }
+
+    #[test]
+    fn overwriting_widened_emoji_clears_both_halves() {
+        let mut term = terminal(8, 2);
+        feed_line(&mut term, "\u{2764}\u{fe0f}");
+        term.advance(b"\x1b[1Gx");
+        assert_eq!(term.screen().cell(0, 0).symbol, 'x');
+        assert!(term.screen().cell(0, 1).is_blank());
+    }
+
+    #[test]
+    fn emoji_in_the_last_column_stays_narrow() {
+        let mut term = terminal(3, 2);
+        feed_line(&mut term, "ab\u{2764}\u{fe0f}");
+        assert_eq!(term.screen().cell(0, 2).symbol, '\u{2764}');
+        assert_eq!(term.screen().cursor.row, 0);
+    }
+
+    #[test]
+    fn wide_char_over_another_leaves_no_half() {
+        let mut term = terminal(6, 2);
+        feed_line(&mut term, "a\u{3042}");
+        term.advance("\x1b[1G\u{3044}".as_bytes());
+        assert!(term.screen().cell(0, 2).is_blank());
     }
 
     #[test]

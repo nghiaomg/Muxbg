@@ -4,7 +4,7 @@ use muxbg_proto::cell::Cell;
 use muxbg_proto::color::{Attrs, Color};
 use muxbg_proto::frame::Render;
 use muxbg_proto::geometry::Size;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::copy::CopyState;
 
@@ -116,13 +116,14 @@ impl Renderer {
             self.previous = vec![Cell::blank(); cells.len()];
             self.style = None;
         }
-        write!(out, "\x1b[?25l")?;
+        // Ask the outer terminal to show the frame in one step.
+        write!(out, "\x1b[?2026h\x1b[?25l")?;
         for row in 0..rows {
             let start = row * cols;
             let end = start + cols;
             if self.previous[start..end] != cells[start..end] {
                 write!(out, "\x1b[{};1H", row + 1)?;
-                emit_row(out, &cells[start..end], &mut self.style, size.cols)?;
+                emit_row(out, &cells[start..end], &mut self.style, row)?;
             }
         }
         let cursor = match &overlay {
@@ -138,6 +139,7 @@ impl Renderer {
                 write!(out, "\x1b[?25l")?;
             }
         }
+        write!(out, "\x1b[?2026l")?;
         out.flush()?;
         self.previous = cells;
         Ok(())
@@ -222,7 +224,7 @@ fn emit_row<W: Write>(
     out: &mut W,
     row: &[Cell],
     current: &mut Option<Style>,
-    cols: u16,
+    line: usize,
 ) -> std::io::Result<()> {
     let mut col = 0;
     while col < row.len() {
@@ -232,20 +234,35 @@ fn emit_row<W: Write>(
             col += 1;
             continue;
         }
-        let text = cell.text();
-        let width = UnicodeWidthStr::width(text.as_str()).max(1);
-        if width == 2 && col + 1 >= cols as usize {
-            write!(out, " ")?;
-            col += 1;
-            continue;
+        let mut text = cell.text();
+        // The grid, not the outer terminal, decides how many columns a cell has.
+        let span = match row.get(col + 1) {
+            Some(next) if next.is_continuation() => 2,
+            _ => 1,
+        };
+        if col + 1 >= row.len() && UnicodeWidthStr::width(text.as_str()) > 1 {
+            text = match UnicodeWidthChar::width(cell.symbol) {
+                Some(2) => " ".to_string(),
+                _ => cell.symbol.to_string(),
+            };
         }
         let style = Style::from_cell(cell);
         if current.as_ref() != Some(&style) {
             write!(out, "{}", style.sgr())?;
             *current = Some(style);
         }
+        // Terminals disagree on the width of some sequences, so clear the cell's
+        // columns first and place the next cell explicitly.
+        let unsure =
+            text.chars().count() > 1 || UnicodeWidthStr::width(text.as_str()).max(1) != span;
+        if unsure {
+            write!(out, "{:span$}\x1b[{};{}H", "", line + 1, col + 1)?;
+        }
         write!(out, "{text}")?;
-        col += width;
+        col += span;
+        if unsure && col < row.len() {
+            write!(out, "\x1b[{};{}H", line + 1, col + 1)?;
+        }
     }
     Ok(())
 }
@@ -310,6 +327,20 @@ mod tests {
         assert!(first.contains("def"));
         let second = draw(&mut renderer, &render, Overlay::None);
         assert!(!second.contains("abc"));
+    }
+
+    #[test]
+    fn keeps_the_cell_after_an_emoji_sequence() {
+        let mut heart = cell('\u{2764}');
+        heart.push_combining('\u{fe0f}');
+        for row in [
+            vec![heart.clone(), cell('a'), cell('b')],
+            vec![heart, Cell::continuation(Color::Default), cell('a')],
+        ] {
+            let mut out = Vec::new();
+            emit_row(&mut out, &row, &mut None, 0).unwrap();
+            assert!(String::from_utf8(out).unwrap().contains('a'));
+        }
     }
 
     #[test]

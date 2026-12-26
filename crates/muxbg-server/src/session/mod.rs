@@ -1,7 +1,12 @@
+use std::time::{Duration, Instant};
+
 use muxbg_proto::geometry::{Rect, Size};
 use muxbg_proto::ids::{ClientId, PaneId, SessionId};
 
 use crate::window::Window;
+
+/// Longest a frame waits for a program to finish its update.
+pub const SYNC_HOLD: Duration = Duration::from_millis(150);
 
 pub struct Session {
     pub id: SessionId,
@@ -10,6 +15,7 @@ pub struct Session {
     pub active_window: usize,
     pub size: Size,
     pub clients: Vec<ClientId>,
+    pub(crate) held_since: Option<Instant>,
 }
 
 impl Session {
@@ -21,7 +27,21 @@ impl Session {
             active_window: 0,
             size,
             clients: Vec::new(),
+            held_since: None,
         }
+    }
+
+    /// Whether to delay the frame because a visible pane is mid-update.
+    pub fn hold_frame(&mut self, now: Instant) -> bool {
+        let updating = self
+            .window()
+            .is_some_and(|window| window.panes.values().any(|pane| pane.term.synchronized()));
+        let since = *self.held_since.get_or_insert(now);
+        let hold = updating && now.duration_since(since) < SYNC_HOLD;
+        if !hold {
+            self.held_since = None;
+        }
+        hold
     }
 
     pub fn window(&self) -> Option<&Window> {
@@ -140,6 +160,18 @@ mod tests {
         let session = session();
         assert_eq!(session.content_area(0), Rect::new(0, 0, 80, 24));
         assert_eq!(session.content_area(1), Rect::new(0, 0, 80, 23));
+    }
+
+    #[test]
+    fn frame_waits_for_a_synchronized_update_but_not_forever() {
+        let mut session = session();
+        let start = Instant::now();
+        assert!(!session.hold_frame(start));
+        let pane = session.window_mut().unwrap().pane_mut(PaneId(1)).unwrap();
+        pane.term.advance(b"\x1b[?2026h");
+        assert!(session.hold_frame(start));
+        assert!(session.hold_frame(start + SYNC_HOLD / 2));
+        assert!(!session.hold_frame(start + SYNC_HOLD));
     }
 
     #[test]

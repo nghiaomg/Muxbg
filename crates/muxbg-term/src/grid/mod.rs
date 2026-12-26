@@ -1,6 +1,5 @@
 use muxbg_proto::cell::Cell;
 use muxbg_proto::geometry::Size;
-use unicode_width::UnicodeWidthChar;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cursor {
@@ -13,6 +12,8 @@ pub struct Cursor {
 pub struct Row {
     pub cells: Vec<Cell>,
     pub wrapped: bool,
+    /// The row as it was before narrowing cut it, until something writes to it.
+    uncut: Option<Vec<Cell>>,
 }
 
 impl Row {
@@ -20,21 +21,27 @@ impl Row {
         Self {
             cells: vec![Cell::blank(); cols],
             wrapped: false,
+            uncut: None,
         }
     }
 
     pub fn resize(&mut self, cols: usize) {
-        if cols < self.cells.len() {
-            self.cells.truncate(cols);
-            if let Some(last) = self.cells.last().cloned() {
-                if UnicodeWidthChar::width(last.symbol).unwrap_or(0) == 2 {
-                    let index = self.cells.len() - 1;
-                    self.cells[index] = Cell::blank();
-                }
+        if cols < self.cells.len() && self.uncut.is_none() {
+            self.uncut = Some(self.cells.clone());
+        }
+        if let Some(uncut) = &self.uncut {
+            self.cells.clone_from(uncut);
+            if cols >= self.cells.len() {
+                self.uncut = None;
             }
         }
-        while self.cells.len() < cols {
-            self.cells.push(Cell::blank());
+        // A wide character cannot be halved.
+        let halves = self.cells.get(cols).is_some_and(Cell::is_continuation);
+        self.cells.resize(cols, Cell::blank());
+        if halves {
+            if let Some(last) = self.cells.last_mut() {
+                *last = Cell::blank();
+            }
         }
     }
 
@@ -106,7 +113,9 @@ impl Grid {
 
     pub fn row_mut(&mut self, index: u16) -> &mut Row {
         let index = index.min(self.height().saturating_sub(1)) as usize;
-        &mut self.rows[index]
+        let row = &mut self.rows[index];
+        row.uncut = None;
+        row
     }
 
     pub fn cell(&self, row: u16, col: u16) -> &Cell {
@@ -117,6 +126,13 @@ impl Grid {
     pub fn cell_mut(&mut self, row: u16, col: u16) -> &mut Cell {
         let col = col.min(self.width().saturating_sub(1)) as usize;
         &mut self.row_mut(row).cells[col]
+    }
+
+    /// Drops what narrowing cut off, for screens whose program redraws them.
+    pub fn forget_cut_cells(&mut self) {
+        for row in &mut self.rows {
+            row.uncut = None;
+        }
     }
 
     pub fn clear(&mut self) {
@@ -278,6 +294,27 @@ mod tests {
         assert_eq!(grid.cell(1, 0).symbol, 'a');
         grid.delete_lines(1);
         assert_eq!(grid.cell(0, 0).symbol, 'a');
+    }
+
+    #[test]
+    fn widening_brings_back_cut_cells() {
+        let mut row = Row::blank(4);
+        row.cells[3].symbol = 'd';
+        row.resize(2);
+        row.resize(3);
+        row.resize(6);
+        assert_eq!(row.cells[3].symbol, 'd');
+        assert_eq!(row.cells.len(), 6);
+    }
+
+    #[test]
+    fn writing_to_a_narrowed_row_drops_cut_cells() {
+        let mut grid = Grid::new(Size::new(4, 1));
+        grid.cell_mut(0, 3).symbol = 'd';
+        grid.resize(Size::new(2, 1));
+        grid.cell_mut(0, 0).symbol = 'x';
+        grid.resize(Size::new(4, 1));
+        assert!(grid.cell(0, 3).is_blank());
     }
 
     #[test]

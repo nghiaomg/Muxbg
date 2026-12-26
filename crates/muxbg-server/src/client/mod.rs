@@ -1,6 +1,6 @@
 use muxbg_proto::client::{ClientMessage, ServerMessage};
 use muxbg_proto::geometry::Size;
-use muxbg_proto::ids::{ClientId, SessionId};
+use muxbg_proto::ids::{ClientId, PaneId, SessionId};
 use muxbg_proto::wire::tokio_wire::{read_frame, write_frame};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
@@ -44,6 +44,12 @@ pub struct ClientHandle {
     pub size: Size,
     pub out: mpsc::Sender<ServerMessage>,
     pub attached: bool,
+    /// Attach revision the client announced, 1 for clients that announce none.
+    pub revision: u16,
+    /// Pane a held mouse button started in.
+    pub mouse_grab: Option<PaneId>,
+    /// DECSCUSR number last sent to the client, 0 being its terminal's own.
+    pub cursor_style: u8,
 }
 
 impl ClientHandle {
