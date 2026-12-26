@@ -10,6 +10,7 @@ impl Terminal {
             [b'?'] => matches!(action, 'h' | 'l' | 'n'),
             [b'>'] => action == 'c',
             [b' '] => action == 'q',
+            [b'?', b'$'] => action == 'p',
             _ => false,
         };
         if !known {
@@ -64,10 +65,16 @@ impl Terminal {
             'h' => self.set_modes(params, private, true),
             'l' => self.set_modes(params, private, false),
             'm' => self.sgr(params),
+            // DECRQM, answered only for synchronized updates, which programs probe.
+            'p' if intermediates == b"?$" && first == 2026 => {
+                let state = if self.modes.synchronized { 1 } else { 2 };
+                self.respond(format!("\x1b[?2026;{state}$y").as_bytes());
+            }
             'n' => self.device_status(first, private),
             'q' => {
                 if space {
-                    self.cursor_style = crate::terminal::CursorStyle::from_decscusr(first);
+                    self.cursor_style =
+                        (first != 0).then(|| crate::terminal::CursorStyle::from_decscusr(first));
                 }
             }
             'r' => self.set_scroll_region(first, second),
@@ -149,7 +156,12 @@ mod tests {
     fn cursor_style_from_decscusr() {
         let mut term = terminal(10, 2);
         term.advance(b"\x1b[4 q");
-        assert_eq!(term.cursor_style, crate::terminal::CursorStyle::Underline);
+        assert_eq!(
+            term.cursor_style(),
+            Some(crate::terminal::CursorStyle::Underline)
+        );
+        term.advance(b"\x1b[0 q");
+        assert_eq!(term.cursor_style(), None);
     }
 
     #[test]
@@ -159,6 +171,23 @@ mod tests {
         assert_eq!(term.screen().cursor.col, 16);
         term.advance(b"\x1b[Z");
         assert_eq!(term.screen().cursor.col, 0);
+    }
+
+    #[test]
+    fn synchronized_update_mode_is_tracked_and_reported() {
+        let mut term = terminal(10, 2);
+        term.advance(b"\x1b[?2026$p\x1b[?2026h\x1b[?2026$p");
+        assert!(term.synchronized());
+        let replies: Vec<_> = term.take_events();
+        assert_eq!(
+            replies,
+            [
+                crate::terminal::Event::Response(b"\x1b[?2026;2$y".to_vec()),
+                crate::terminal::Event::Response(b"\x1b[?2026;1$y".to_vec()),
+            ]
+        );
+        term.advance(b"\x1b[?2026l");
+        assert!(!term.synchronized());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use muxbg_proto::client::{ClientMessage, Input, ServerMessage};
 use muxbg_proto::geometry::Size;
 use muxbg_proto::request::Request;
 use muxbg_proto::response::{Response, SessionInfo};
-use muxbg_proto::version::PROTOCOL_VERSION;
+use muxbg_proto::version::{ATTACH_REVISION, MOUSE_AND_CURSOR, PROTOCOL_VERSION};
 use muxbg_proto::wire::tokio_wire::{read_frame, write_frame};
 use muxbg_state::paths;
 use tokio::net::UnixStream;
@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use crate::clipboard;
 use crate::copy::{CopyOutcome, CopyState};
 use crate::guard::TerminalGuard;
-use crate::input::{action_command, to_key};
+use crate::input::{action_command, to_key, to_mouse};
 use crate::render::{Overlay, Renderer};
 use crate::settings::Settings;
 use crate::welcome;
@@ -90,6 +90,14 @@ async fn query_sessions(socket: &Path) -> Option<Vec<SessionInfo>> {
             _ => continue,
         }
     }
+}
+
+/// `style` is a DECSCUSR number, 0 restoring the terminal's own shape.
+fn set_cursor_style(style: u8) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    write!(out, "\x1b[{} q", style.min(6))?;
+    out.flush()
 }
 
 fn spawn_event_reader() -> mpsc::UnboundedReceiver<Event> {
@@ -245,6 +253,9 @@ async fn run_connection(
     let mut prefix_pending = false;
     let mut message: Option<(String, Instant)> = None;
     let mut welcomed = false;
+    let mut server_revision = 1;
+    // A shape left by an earlier connection is no longer the server's.
+    set_cursor_style(0)?;
     let mut ticker = tokio::time::interval(Duration::from_millis(200));
     loop {
         tokio::select! {
@@ -327,12 +338,21 @@ async fn run_connection(
                         let _ = out_tx.send(ClientMessage::Resize { size }).await;
                     }
                     Event::Mouse(mouse) => {
-                        let up = match mouse.kind {
-                            MouseEventKind::ScrollUp => true,
-                            MouseEventKind::ScrollDown => false,
-                            _ => continue,
+                        if copy.is_some() {
+                            continue;
+                        }
+                        let input = if server_revision >= MOUSE_AND_CURSOR {
+                            Input::Mouse(to_mouse(mouse))
+                        } else {
+                            // A server from before mouse forwarding only scrolls.
+                            let up = match mouse.kind {
+                                MouseEventKind::ScrollUp => true,
+                                MouseEventKind::ScrollDown => false,
+                                _ => continue,
+                            };
+                            Input::Scroll { up, lines: 3 }
                         };
-                        let _ = out_tx.send(ClientMessage::Input { input: Input::Scroll { up, lines: 3 } }).await;
+                        let _ = out_tx.send(ClientMessage::Input { input }).await;
                     }
                     _ => {}
                 }
@@ -342,8 +362,12 @@ async fn run_connection(
                     return Ok(Outcome::Disconnected);
                 };
                 match server_message {
-                    ServerMessage::Welcome { session, .. } => {
+                    ServerMessage::Welcome { version, session } => {
                         welcomed = true;
+                        server_revision = version;
+                        if version >= MOUSE_AND_CURSOR {
+                            let _ = out_tx.send(ClientMessage::Revision { revision: ATTACH_REVISION }).await;
+                        }
                         *session_name = Some(session);
                     }
                     ServerMessage::Render(render) => {
@@ -374,6 +398,7 @@ async fn run_connection(
                     ServerMessage::Response(_) => {}
                     ServerMessage::Detached => return Ok(Outcome::Detached),
                     ServerMessage::SessionEnded => return Ok(Outcome::SessionEnded),
+                    ServerMessage::CursorStyle { style } => set_cursor_style(style)?,
                     ServerMessage::Bell => {
                         use std::io::Write;
                         let _ = std::io::stdout().write_all(b"\x07");

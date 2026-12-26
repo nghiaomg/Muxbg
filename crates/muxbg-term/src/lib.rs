@@ -11,7 +11,7 @@ pub mod tabs;
 pub mod terminal;
 
 pub use grid::Cursor;
-pub use modes::Modes;
+pub use modes::{Modes, MouseModes};
 pub use render::View;
 pub use saved::SavedCursor;
 pub use terminal::{CursorStyle, Event, Terminal};

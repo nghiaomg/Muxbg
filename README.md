@@ -41,6 +41,7 @@ When the server restarts it loads `state.toml`, reconnects to every holder socke
 - Directional focus, pane resize, zoom, close
 - Attach, detach, reattach, multiple sessions, session listing and killing
 - Scrollback (10,000 lines by default), mouse-wheel scrolling and a visual copy mode
+- Mouse forwarding into programs that ask for it, and synchronized screen updates
 - TOML configuration with hot reload, configurable prefix and keybindings
 - Status bar with configurable templates
 - Bounded buffering at every hop: holder ring buffer, IPC queues, scrollback
@@ -48,7 +49,7 @@ When the server restarts it loads `state.toml`, reconnects to every holder socke
 
 ## Not in v1
 
-Windows runtime, full tmux command compatibility, a plugin system, Sixel / Kitty graphics, mouse forwarding into applications, scrolling inside copy mode (copy mode works on the captured frame), server-side multi-client sizing (the most recently attached client's size wins).
+Windows runtime, full tmux command compatibility, a plugin system, Sixel / Kitty graphics, scrolling inside copy mode (copy mode works on the captured frame), server-side multi-client sizing (the most recently attached client's size wins).
 
 ## Layout
 
@@ -176,6 +177,12 @@ On Linux, new panes and windows open in the current directory of the active pane
 
 Copy mode: `h j k l` / arrows to move, `v` or space to start a block selection, `y` or Enter to yank to the outer terminal clipboard (OSC 52), `q` or Esc to exit, `0` `$` `g` `G` for line edges, PageUp/PageDown to move by half a screen.
 
+## Mouse
+
+Programs that turn on mouse reporting, such as `htop`, `vim` with `mouse=a` or `lazygit`, receive clicks, drags and the wheel. A click also focuses the pane under the pointer. In other full-screen programs the wheel sends arrow keys, and at a shell it scrolls the pane's history.
+
+Muxbg takes over the mouse while attached. Most terminals still select text the usual way if you hold `Shift`.
+
 ## Configuration
 
 Default path: `$XDG_CONFIG_HOME/muxbg/config.toml` (or the platform config directory). See `config/config.example.toml` for every option.
@@ -245,7 +252,7 @@ Full-daemon chaos test on Linux:
 bash scripts/chaos.sh
 ```
 
-It starts a server in a temporary directory, creates a session, kills the server with `SIGKILL`, verifies the holder process is still alive, restarts the server, verifies the session is reconciled from state, that the replayed output sent nothing to the pane and that the foreground program was asked to redraw, then cleans up.
+It starts a server in a temporary directory, creates a session, kills the server with `SIGKILL`, verifies the holder process is still alive, restarts the server, verifies the session is reconciled from state, that the replayed output sent nothing to the pane and that the foreground program was asked to redraw, attaches a client and checks that a click reaches the program, then cleans up.
 
 Type-check the Unix code from any platform:
 
@@ -283,7 +290,7 @@ cargo fuzz run vt_parser
 
 This is a working v1 core, not a finished product. The pure crates are covered by 265+ unit tests that run on every platform. The Unix daemon, holder and client compile cleanly for Linux, but they have to be exercised on Linux (the development environment used for this tree is Windows, where the daemon cannot run). See the acceptance table above and the chaos script.
 
-The emulator is a deliberate subset of xterm: colors (16/256/truecolor), attributes, alternate screen, scroll regions, insert/delete, charsets, tabs, cursor save/restore, titles, OSC 52 clipboard, device status/attributes responses, bracketed paste and mouse mode tracking. Sixel, Kitty graphics, hyperlinks and full DCS handling are out of scope for v1.
+The emulator is a deliberate subset of xterm: colors (16/256/truecolor), attributes, alternate screen, scroll regions, insert/delete, charsets, tabs, cursor save/restore, titles, OSC 52 clipboard, device status/attributes responses, bracketed paste, mouse reporting and synchronized updates. Sixel, Kitty graphics, hyperlinks and full DCS handling are out of scope for v1.
 
 ## License
 

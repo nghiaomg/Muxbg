@@ -39,6 +39,8 @@ pub struct Modes {
     pub cursor_visible: bool,
     pub bracketed_paste: bool,
     pub reverse_video: bool,
+    /// The program is in the middle of an update and asked not to be drawn yet.
+    pub synchronized: bool,
     pub mouse: MouseModes,
 }
 
@@ -53,6 +55,7 @@ impl Default for Modes {
             cursor_visible: true,
             bracketed_paste: false,
             reverse_video: false,
+            synchronized: false,
             mouse: MouseModes::default(),
         }
     }
@@ -68,6 +71,7 @@ impl Modes {
             25 => self.cursor_visible = on,
             66 => self.keypad = on,
             2004 => self.bracketed_paste = on,
+            2026 => self.synchronized = on,
             9 | 1000 | 1002 | 1003 | 1005 | 1006 | 1015 => self.mouse.set(mode, on),
             _ => {}
         }

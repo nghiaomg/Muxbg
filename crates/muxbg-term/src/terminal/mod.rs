@@ -33,6 +33,17 @@ impl CursorStyle {
             _ => CursorStyle::BlockBlink,
         }
     }
+
+    pub fn decscusr(self) -> u8 {
+        match self {
+            CursorStyle::BlockBlink => 1,
+            CursorStyle::Block => 2,
+            CursorStyle::UnderlineBlink => 3,
+            CursorStyle::Underline => 4,
+            CursorStyle::BarBlink => 5,
+            CursorStyle::Bar => 6,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +70,7 @@ pub struct Terminal {
     pub(crate) scroll_offset: usize,
     pub(crate) events: Vec<Event>,
     pub(crate) saved: [SavedCursor; 2],
-    pub(crate) cursor_style: CursorStyle,
+    pub(crate) cursor_style: Option<CursorStyle>,
     pub(crate) last_cell: Option<(u16, u16)>,
     pub(crate) last_char: Option<char>,
 }
@@ -83,7 +94,7 @@ impl Terminal {
             scroll_offset: 0,
             events: Vec::new(),
             saved: [SavedCursor::default(); 2],
-            cursor_style: CursorStyle::default(),
+            cursor_style: None,
             last_cell: None,
             last_char: None,
         }
@@ -115,6 +126,7 @@ impl Terminal {
         }
         let removed = self.primary.resize(size);
         self.alternate.resize(size);
+        self.alternate.forget_cut_cells();
         for row in removed {
             self.scrollback.push(row);
         }
@@ -144,6 +156,15 @@ impl Terminal {
         self.modes.cursor_visible
     }
 
+    /// The shape the program asked for, `None` for the outer terminal's own.
+    pub fn cursor_style(&self) -> Option<CursorStyle> {
+        self.cursor_style
+    }
+
+    pub fn synchronized(&self) -> bool {
+        self.modes.synchronized
+    }
+
     pub fn alternate_screen(&self) -> bool {
         self.alt_active
     }
@@ -165,6 +186,9 @@ impl Terminal {
     }
 
     pub fn scroll(&mut self, delta: i32) {
+        if self.alt_active {
+            return;
+        }
         let max = self.scrollback.len() as i32;
         self.scroll_offset = (self.scroll_offset as i32 + delta).clamp(0, max) as usize;
     }
@@ -174,6 +198,9 @@ impl Terminal {
     }
 
     pub fn scroll_offset(&self) -> usize {
+        if self.alt_active {
+            return 0;
+        }
         self.scroll_offset.min(self.scrollback.len())
     }
 
@@ -213,7 +240,7 @@ impl Terminal {
         self.charset = CharsetState::default();
         self.tabs = Tabs::new(self.size.cols);
         self.saved = [SavedCursor::default(); 2];
-        self.cursor_style = CursorStyle::default();
+        self.cursor_style = None;
         self.scroll_offset = 0;
         self.last_cell = None;
         self.last_char = None;

@@ -31,6 +31,7 @@ impl TerminalGuard {
             DisableMouseCapture,
             DisableBracketedPaste,
             LeaveAlternateScreen,
+            cursor::SetCursorStyle::DefaultUserShape,
             cursor::Show
         )?;
         terminal::disable_raw_mode()?;

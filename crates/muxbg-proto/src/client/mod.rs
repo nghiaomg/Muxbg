@@ -4,6 +4,7 @@ use crate::command::Command;
 use crate::frame::Render;
 use crate::geometry::Size;
 use crate::key::Key;
+use crate::mouse::Mouse;
 use crate::request::Request;
 use crate::response::Response;
 
@@ -12,6 +13,7 @@ pub enum Input {
     Key(Key),
     Paste(String),
     Scroll { up: bool, lines: u16 },
+    Mouse(Mouse),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,16 +39,31 @@ pub enum ClientMessage {
         command: Command,
     },
     Detach,
+    /// Sent only to a server whose `Welcome` announced a revision that knows it.
+    Revision {
+        revision: u16,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMessage {
-    Welcome { version: u16, session: String },
+    Welcome {
+        version: u16,
+        session: String,
+    },
     Render(Render),
     Response(Response),
-    Error { message: String },
+    Error {
+        message: String,
+    },
     Detached,
     SessionEnded,
     Bell,
-    Clipboard { data: String },
+    Clipboard {
+        data: String,
+    },
+    /// DECSCUSR number, sent only to clients that announced a revision.
+    CursorStyle {
+        style: u8,
+    },
 }

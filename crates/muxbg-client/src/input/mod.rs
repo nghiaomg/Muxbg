@@ -1,19 +1,52 @@
-use crossterm::event::{KeyCode as TerminalKeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    KeyCode as TerminalKeyCode, KeyEvent, KeyModifiers, MouseButton as TerminalButton, MouseEvent,
+    MouseEventKind,
+};
 use muxbg_config::KeyAction;
 use muxbg_proto::command::{Command, FocusDir, SplitAxis};
 use muxbg_proto::key::{Key, KeyCode, Modifiers};
+use muxbg_proto::mouse::{Mouse, MouseButton, MouseKind};
 
-pub fn to_key(event: KeyEvent) -> Option<Key> {
+fn to_modifiers(terminal: KeyModifiers) -> Modifiers {
     let mut modifiers = Modifiers::empty();
-    if event.modifiers.contains(KeyModifiers::SHIFT) {
+    if terminal.contains(KeyModifiers::SHIFT) {
         modifiers.insert(Modifiers::SHIFT);
     }
-    if event.modifiers.contains(KeyModifiers::CONTROL) {
+    if terminal.contains(KeyModifiers::CONTROL) {
         modifiers.insert(Modifiers::CTRL);
     }
-    if event.modifiers.contains(KeyModifiers::ALT) {
+    if terminal.contains(KeyModifiers::ALT) {
         modifiers.insert(Modifiers::ALT);
     }
+    modifiers
+}
+
+pub fn to_mouse(event: MouseEvent) -> Mouse {
+    let button = |button| match button {
+        TerminalButton::Left => MouseButton::Left,
+        TerminalButton::Middle => MouseButton::Middle,
+        TerminalButton::Right => MouseButton::Right,
+    };
+    let kind = match event.kind {
+        MouseEventKind::Down(pressed) => MouseKind::Press(button(pressed)),
+        MouseEventKind::Up(released) => MouseKind::Release(button(released)),
+        MouseEventKind::Drag(held) => MouseKind::Drag(button(held)),
+        MouseEventKind::Moved => MouseKind::Move,
+        MouseEventKind::ScrollUp => MouseKind::ScrollUp,
+        MouseEventKind::ScrollDown => MouseKind::ScrollDown,
+        MouseEventKind::ScrollLeft => MouseKind::ScrollLeft,
+        MouseEventKind::ScrollRight => MouseKind::ScrollRight,
+    };
+    Mouse {
+        kind,
+        col: event.column,
+        row: event.row,
+        modifiers: to_modifiers(event.modifiers),
+    }
+}
+
+pub fn to_key(event: KeyEvent) -> Option<Key> {
+    let mut modifiers = to_modifiers(event.modifiers);
     let mut code = match event.code {
         TerminalKeyCode::Char(c) => KeyCode::Char(c),
         TerminalKeyCode::Enter => KeyCode::Enter,

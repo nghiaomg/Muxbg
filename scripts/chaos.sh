@@ -11,6 +11,7 @@ export MUXBG_STATE_DIR="$TMP/state"
 export MUXBG_RUNTIME_DIR="$TMP/run"
 SOCKET="$TMP/run/muxbg.sock"
 SERVER=""
+CLIENT=""
 PROBE="$TMP/probe"
 mkdir -p "$PROBE"
 
@@ -28,6 +29,7 @@ trap 'echo winch >>"$PROBE/winch"' WINCH
 ps -o pgid= -p \$\$ >"$PROBE/group"
 ps -o pgid= -p \$PPID >"$PROBE/parent-group"
 stty raw -echo
+printf '\\033[?1000h\\033[?1006h'
 printf '\\033[6n'
 while true; do
     if IFS= read -r -s -n 1 -t 1 byte; then
@@ -48,6 +50,9 @@ count() {
 }
 
 cleanup() {
+    if [ -n "$CLIENT" ]; then
+        kill "$CLIENT" 2>/dev/null || true
+    fi
     if [ -n "$SERVER" ]; then
         kill "$SERVER" 2>/dev/null || true
     fi
@@ -128,6 +133,24 @@ if [ "$(count "$PROBE/winch")" -le "$WINCH_BEFORE" ]; then
     exit 1
 fi
 echo "foreground program was asked to redraw"
+
+echo "clicking in an attached client"
+mkfifo "$TMP/keys"
+TERM=xterm-256color script -qfc \
+    "stty cols 80 rows 24; exec '$BIN/muxbg' attach -t chaos --socket '$SOCKET'" \
+    /dev/null <"$TMP/keys" >"$TMP/client.log" 2>&1 &
+CLIENT=$!
+exec 3>"$TMP/keys"
+sleep 2
+printf '\033[<0;5;3M\033[<0;5;3m' >&3
+sleep 1
+if ! grep -qF '[<0;5;3M' "$PROBE/input"; then
+    echo "the click did not reach the program: $(od -c "$PROBE/input")" >&2
+    tail -c 500 "$TMP/client.log" | od -c >&2
+    exit 1
+fi
+echo "click reached the program"
+exec 3>&-
 
 "$BIN/muxbg" kill-session -t chaos --socket "$SOCKET"
 echo "chaos test passed"
