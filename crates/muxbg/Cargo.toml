@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 muxbg-client.workspace = true
+unicode-width.workspace = true
 muxbg-server.workspace = true
 muxbg-config.workspace = true
 muxbg-proto.workspace = true

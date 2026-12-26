@@ -28,6 +28,7 @@ cat >"$PROBE/app.sh" <<PROBE_APP
 trap 'echo winch >>"$PROBE/winch"' WINCH
 ps -o pgid= -p \$\$ >"$PROBE/group"
 ps -o pgid= -p \$PPID >"$PROBE/parent-group"
+seq -f 'history-line-%g' 100
 stty raw -echo
 printf '\\033[?1000h\\033[?1006h'
 printf '\\033[6n'
@@ -150,7 +151,33 @@ if ! grep -qF '[<0;5;3M' "$PROBE/input"; then
     exit 1
 fi
 echo "click reached the program"
+
+echo "copying the oldest line of history"
+printf '\002[' >&3
+sleep 1
+printf 'g' >&3
+sleep 1
+printf 'y' >&3
+sleep 1
+# OSC 52 carries the yanked text in base64; this is "history-line-1".
+if ! grep -qaF 'aGlzdG9yeS1saW5lLTE=' "$TMP/client.log"; then
+    echo "copy mode did not yank the first line of history" >&2
+    tail -c 800 "$TMP/client.log" | od -c >&2
+    exit 1
+fi
+echo "copy mode reached the history"
+
+echo "renaming the session"
+printf '\002$' >&3
+sleep 1
+printf 'renamed\r' >&3
+sleep 1
+if ! "$BIN/muxbg" ls --socket "$SOCKET" | grep -q renamed; then
+    echo "the session was not renamed" >&2
+    exit 1
+fi
+echo "session renamed"
 exec 3>&-
 
-"$BIN/muxbg" kill-session -t chaos --socket "$SOCKET"
+"$BIN/muxbg" kill-session -t renamed --socket "$SOCKET"
 echo "chaos test passed"

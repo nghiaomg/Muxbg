@@ -11,7 +11,8 @@ pub struct Cursor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub cells: Vec<Cell>,
-    pub wrapped: bool,
+    /// Columns of text before the line wrapped into the next, 0 when it did not.
+    pub wrap: u16,
     /// The row as it was before narrowing cut it, until something writes to it.
     uncut: Option<Vec<Cell>>,
 }
@@ -20,7 +21,7 @@ impl Row {
     pub fn blank(cols: usize) -> Self {
         Self {
             cells: vec![Cell::blank(); cols],
-            wrapped: false,
+            wrap: 0,
             uncut: None,
         }
     }
@@ -48,6 +49,9 @@ impl Row {
     pub fn erase(&mut self, range: std::ops::Range<usize>, cell: Cell) {
         let start = range.start.min(self.cells.len());
         let end = range.end.min(self.cells.len());
+        if end == self.cells.len() {
+            self.wrap = 0;
+        }
         for slot in &mut self.cells[start..end] {
             *slot = cell.clone();
         }
@@ -57,6 +61,7 @@ impl Row {
         if at >= self.cells.len() || count == 0 {
             return;
         }
+        self.wrap = 0;
         let len = self.cells.len();
         let count = count.min(len - at);
         for _ in 0..count {
@@ -71,6 +76,7 @@ impl Row {
         }
         let len = self.cells.len();
         let end = (at + count).min(len);
+        self.wrap = 0;
         self.cells.drain(at..end);
         while self.cells.len() < len {
             self.cells.push(fill.clone());

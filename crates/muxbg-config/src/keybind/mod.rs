@@ -21,6 +21,8 @@ pub enum KeyAction {
     NextWindow,
     PrevWindow,
     CopyMode,
+    RenameWindow,
+    RenameSession,
     SelectWindow(u8),
 }
 
@@ -140,6 +142,16 @@ pub fn build_table(binds: &Keybinds) -> Result<KeyTable, Vec<(String, String, St
         ("next-window", &binds.next_window, KeyAction::NextWindow),
         ("prev-window", &binds.prev_window, KeyAction::PrevWindow),
         ("copy-mode", &binds.copy_mode, KeyAction::CopyMode),
+        (
+            "rename-window",
+            &binds.rename_window,
+            KeyAction::RenameWindow,
+        ),
+        (
+            "rename-session",
+            &binds.rename_session,
+            KeyAction::RenameSession,
+        ),
     ];
     let mut entries = Vec::new();
     let mut errors = Vec::new();

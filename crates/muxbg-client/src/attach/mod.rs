@@ -8,7 +8,7 @@ use muxbg_proto::client::{ClientMessage, Input, ServerMessage};
 use muxbg_proto::geometry::Size;
 use muxbg_proto::request::Request;
 use muxbg_proto::response::{Response, SessionInfo};
-use muxbg_proto::version::{ATTACH_REVISION, MOUSE_AND_CURSOR, PROTOCOL_VERSION};
+use muxbg_proto::version::{ATTACH_REVISION, COPY_HISTORY, MOUSE_AND_CURSOR, PROTOCOL_VERSION};
 use muxbg_proto::wire::tokio_wire::{read_frame, write_frame};
 use muxbg_state::paths;
 use tokio::net::UnixStream;
@@ -18,6 +18,7 @@ use crate::clipboard;
 use crate::copy::{CopyOutcome, CopyState};
 use crate::guard::TerminalGuard;
 use crate::input::{action_command, to_key, to_mouse};
+use crate::prompt::{Prompt, PromptKind, PromptOutcome};
 use crate::render::{Overlay, Renderer};
 use crate::settings::Settings;
 use crate::welcome;
@@ -250,6 +251,7 @@ async fn run_connection(
     let mut renderer = Renderer::new(size);
     let mut last_render: Option<muxbg_proto::frame::Render> = None;
     let mut copy: Option<CopyState> = None;
+    let mut prompt: Option<Prompt> = None;
     let mut prefix_pending = false;
     let mut message: Option<(String, Instant)> = None;
     let mut welcomed = false;
@@ -292,6 +294,26 @@ async fn run_connection(
                             }
                             continue;
                         }
+                        if let Some(state) = prompt.as_mut() {
+                            match state.handle_key(key) {
+                                PromptOutcome::Continue => {}
+                                PromptOutcome::Cancel => prompt = None,
+                                PromptOutcome::Submit(command) => {
+                                    prompt = None;
+                                    let _ = out_tx.send(ClientMessage::Command { command }).await;
+                                }
+                            }
+                            if let Some(render) = &last_render {
+                                let line = prompt.as_ref().map(Prompt::line);
+                                let overlay = match &line {
+                                    Some(line) => Overlay::Prompt(line),
+                                    None => Overlay::None,
+                                };
+                                let mut out = std::io::stdout().lock();
+                                renderer.draw(&mut out, render, overlay)?;
+                            }
+                            continue;
+                        }
                         if key == settings.prefix {
                             if prefix_pending {
                                 prefix_pending = false;
@@ -309,11 +331,30 @@ async fn run_connection(
                                 }
                                 Some(KeyAction::CopyMode) => {
                                     if let Some(render) = &last_render {
-                                        let state = CopyState::new(render);
-                                        let mut out = std::io::stdout().lock();
-                                        renderer.draw(&mut out, render, Overlay::Copy(&state))?;
-                                        copy = Some(state);
+                                        if let Some(state) = CopyState::new(render) {
+                                            {
+                                                let mut out = std::io::stdout().lock();
+                                                renderer.draw(&mut out, render, Overlay::Copy(&state))?;
+                                            }
+                                            copy = Some(state);
+                                            if server_revision >= COPY_HISTORY {
+                                                let _ = out_tx.send(ClientMessage::CopyRequest).await;
+                                            }
+                                        }
                                     }
+                                }
+                                Some(action @ (KeyAction::RenameWindow | KeyAction::RenameSession)) => {
+                                    let kind = if action == KeyAction::RenameWindow {
+                                        PromptKind::RenameWindow
+                                    } else {
+                                        PromptKind::RenameSession
+                                    };
+                                    let state = Prompt::new(kind);
+                                    if let Some(render) = &last_render {
+                                        let mut out = std::io::stdout().lock();
+                                        renderer.draw(&mut out, render, Overlay::Prompt(&state.line()))?;
+                                    }
+                                    prompt = Some(state);
                                 }
                                 Some(action) => {
                                     if let Some(command) = action_command(action) {
@@ -329,6 +370,14 @@ async fn run_connection(
                         let _ = out_tx.send(ClientMessage::Input { input: Input::Key(key) }).await;
                     }
                     Event::Paste(text) => {
+                        if let Some(state) = prompt.as_mut() {
+                            state.insert(&text);
+                            if let Some(render) = &last_render {
+                                let mut out = std::io::stdout().lock();
+                                renderer.draw(&mut out, render, Overlay::Prompt(&state.line()))?;
+                            }
+                            continue;
+                        }
                         let _ = out_tx.send(ClientMessage::Input { input: Input::Paste(text) }).await;
                     }
                     Event::Resize(cols, rows) => {
@@ -338,7 +387,20 @@ async fn run_connection(
                         let _ = out_tx.send(ClientMessage::Resize { size }).await;
                     }
                     Event::Mouse(mouse) => {
-                        if copy.is_some() {
+                        if let Some(state) = copy.as_mut() {
+                            let lines = match mouse.kind {
+                                MouseEventKind::ScrollUp => -3,
+                                MouseEventKind::ScrollDown => 3,
+                                _ => continue,
+                            };
+                            state.scroll(lines);
+                            if let Some(render) = &last_render {
+                                let mut out = std::io::stdout().lock();
+                                renderer.draw(&mut out, render, Overlay::Copy(state))?;
+                            }
+                            continue;
+                        }
+                        if prompt.is_some() {
                             continue;
                         }
                         let input = if server_revision >= MOUSE_AND_CURSOR {
@@ -373,9 +435,11 @@ async fn run_connection(
                     ServerMessage::Render(render) => {
                         if copy.is_none() {
                             last_render = Some(render.clone());
-                            let overlay = match &message {
-                                Some((text, _)) => Overlay::Message(text),
-                                None => Overlay::None,
+                            let line = prompt.as_ref().map(Prompt::line);
+                            let overlay = match (&line, &message) {
+                                (Some(line), _) => Overlay::Prompt(line),
+                                (None, Some((text, _))) => Overlay::Message(text),
+                                (None, None) => Overlay::None,
                             };
                             let mut out = std::io::stdout().lock();
                             renderer.draw(&mut out, &render, overlay)?;
@@ -393,6 +457,13 @@ async fn run_connection(
                             } else {
                                 draw_banner(&text)?;
                             }
+                        }
+                    }
+                    ServerMessage::CopyBuffer { pane, lines, top } => {
+                        if let (Some(state), Some(render)) = (copy.as_mut(), &last_render) {
+                            state.load(pane, lines, top as usize);
+                            let mut out = std::io::stdout().lock();
+                            renderer.draw(&mut out, render, Overlay::Copy(state))?;
                         }
                     }
                     ServerMessage::Response(_) => {}

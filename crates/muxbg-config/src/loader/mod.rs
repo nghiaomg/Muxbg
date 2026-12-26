@@ -114,7 +114,7 @@ zoom = "M-z"
         let (prefix, table) = resolve(&config).unwrap();
         assert_eq!(prefix.code, KeyCode::Char('b'));
         // 17 configurable actions plus the ten window digits.
-        assert_eq!(table.entries().len(), 27);
+        assert_eq!(table.entries().len(), 29);
     }
 
     #[test]

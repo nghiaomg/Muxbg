@@ -23,15 +23,14 @@ impl Terminal {
         }
         if self.screen().cursor.pending_wrap {
             if self.modes.autowrap {
-                self.linefeed();
-                self.screen_mut().cursor.col = 0;
+                self.wrap_line(cols);
             }
             self.screen_mut().cursor.pending_wrap = false;
         }
         if width == 2 && self.screen().cursor.col + 1 >= cols {
             if self.modes.autowrap {
-                self.linefeed();
-                self.screen_mut().cursor.col = 0;
+                let used = self.screen().cursor.col;
+                self.wrap_line(used);
             } else {
                 self.screen_mut().cursor.col = cols.saturating_sub(1);
                 width = 1;
@@ -54,6 +53,9 @@ impl Terminal {
             }
             self.clear_orphan(row, col + width);
         }
+        if col + width >= cols {
+            self.screen_mut().row_mut(row).wrap = 0;
+        }
         let cell = self.pen.cell(c);
         let bg = self.pen.bg;
         {
@@ -71,6 +73,14 @@ impl Terminal {
             cursor.col = cols - 1;
             cursor.pending_wrap = true;
         }
+    }
+
+    /// Carries the text on to the next line, noting that the two belong together.
+    fn wrap_line(&mut self, used: u16) {
+        let row = self.screen().cursor.row;
+        self.screen_mut().row_mut(row).wrap = used;
+        self.linefeed();
+        self.screen_mut().cursor.col = 0;
     }
 
     fn combine(&mut self, c: char) {

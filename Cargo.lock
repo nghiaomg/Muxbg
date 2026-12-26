@@ -474,6 +474,7 @@ dependencies = [
  "muxbg-proto",
  "muxbg-server",
  "muxbg-state",
+ "unicode-width",
 ]
 
 [[package]]

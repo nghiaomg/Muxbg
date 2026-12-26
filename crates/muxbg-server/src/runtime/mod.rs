@@ -272,9 +272,12 @@ impl Server {
     }
 
     fn on_tick(&mut self) {
-        if self.dirty {
-            // Stay dirty while a frame is held back.
-            self.dirty = !self.render_clients();
+        let stale = self
+            .clients
+            .values()
+            .any(|client| client.attached && client.stale);
+        if self.dirty || stale {
+            self.render_clients();
         }
         if self.saver.take_due() {
             self.save_now();
@@ -296,6 +299,7 @@ impl Server {
                 revision: 1,
                 mouse_grab: None,
                 cursor_style: 0,
+                stale: false,
             },
         );
     }
@@ -324,11 +328,35 @@ impl Server {
             ClientMessage::Input { input } => self.handle_input(id, input).await,
             ClientMessage::Command { command } => self.handle_command(id, command).await,
             ClientMessage::Detach => self.detach_client(id),
+            ClientMessage::CopyRequest => self.send_copy_buffer(id),
             ClientMessage::Revision { revision } => {
                 if let Some(client) = self.clients.get_mut(&id) {
                     client.revision = revision;
                 }
             }
+        }
+    }
+
+    fn send_copy_buffer(&self, id: ClientId) {
+        let Some(pane_id) = self
+            .clients
+            .get(&id)
+            .and_then(|client| client.session)
+            .and_then(|session| self.sessions.get(&session))
+            .and_then(|session| session.active_pane())
+        else {
+            return;
+        };
+        if let Some(pane) = self.pane(pane_id) {
+            let (lines, top) = pane.term.copy_lines();
+            self.send_to_client(
+                id,
+                ServerMessage::CopyBuffer {
+                    pane: pane_id,
+                    lines,
+                    top: top as u32,
+                },
+            );
         }
     }
 
@@ -396,15 +424,20 @@ impl Server {
             .find_map(|session| session.pane_mut(id))
     }
 
-    /// Returns `false` when a session's frame was held back.
-    pub(crate) fn render_clients(&mut self) -> bool {
+    /// Sends a frame to every client that is behind.
+    pub(crate) fn render_clients(&mut self) {
         let now = std::time::Instant::now();
         let held: Vec<SessionId> = self
             .sessions
             .values_mut()
             .filter_map(|session| session.hold_frame(now).then_some(session.id))
             .collect();
-        for client in self.clients.values_mut().filter(|client| client.attached) {
+        let dirty = self.dirty;
+        let behind = self
+            .clients
+            .values_mut()
+            .filter(|client| client.attached && (dirty || client.stale));
+        for client in behind {
             let Some(session_id) = client.session else {
                 continue;
             };
@@ -429,12 +462,13 @@ impl Server {
                     client.cursor_style = style;
                 }
             }
-            client.try_send(ServerMessage::Render(crate::render::render_session(
-                session,
-                &self.config,
-            )));
+            let config = &self.config;
+            client.send_frame(|| {
+                ServerMessage::Render(crate::render::render_session(session, config))
+            });
         }
-        held.is_empty()
+        // Stay dirty while a frame is held back.
+        self.dirty = !held.is_empty();
     }
 
     pub(crate) async fn resize_session(&mut self, session_id: SessionId) {

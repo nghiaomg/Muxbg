@@ -12,6 +12,7 @@ pub enum Overlay<'a> {
     None,
     Message(&'a str),
     Copy(&'a CopyState),
+    Prompt(&'a str),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -108,7 +109,8 @@ impl Renderer {
         match &overlay {
             Overlay::None => {}
             Overlay::Message(text) => write_message(&mut cells, size, text),
-            Overlay::Copy(state) => state.apply_highlight(&mut cells),
+            Overlay::Copy(state) => state.draw(&mut cells, size.cols as usize),
+            Overlay::Prompt(line) => write_prompt(&mut cells, size, line),
         }
         let cols = size.cols as usize;
         let rows = size.rows as usize;
@@ -129,6 +131,7 @@ impl Renderer {
         let cursor = match &overlay {
             Overlay::Copy(state) => Some(state.cursor()),
             Overlay::Message(_) => None,
+            Overlay::Prompt(line) => Some(prompt_cursor(size, line)),
             Overlay::None => render.cursor,
         };
         match cursor {
@@ -218,6 +221,33 @@ fn write_message(cells: &mut [Cell], size: Size, text: &str) {
     for (index, ch) in text.chars().take(cols).enumerate() {
         cells[base + index] = Cell::new(ch, Color::Indexed(15), Color::Indexed(1), Attrs::BOLD);
     }
+}
+
+fn write_prompt(cells: &mut [Cell], size: Size, line: &str) {
+    let cols = size.cols as usize;
+    let Some(base) = (size.rows as usize).checked_sub(1).map(|row| row * cols) else {
+        return;
+    };
+    let mut used = 0;
+    for symbol in line.chars() {
+        let width = UnicodeWidthChar::width(symbol).unwrap_or(0);
+        if width == 0 || used + width > cols {
+            continue;
+        }
+        cells[base + used] = Cell::new(symbol, Color::Default, Color::Default, Attrs::REVERSE);
+        if width == 2 {
+            cells[base + used + 1] = Cell::continuation(Color::Default);
+        }
+        used += width;
+    }
+    for slot in &mut cells[base + used..base + cols] {
+        *slot = Cell::new(' ', Color::Default, Color::Default, Attrs::REVERSE);
+    }
+}
+
+fn prompt_cursor(size: Size, line: &str) -> (u16, u16) {
+    let end = UnicodeWidthStr::width(line).min(size.cols.saturating_sub(1) as usize);
+    (end as u16, size.rows.saturating_sub(1))
 }
 
 fn emit_row<W: Write>(

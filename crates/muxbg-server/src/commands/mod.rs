@@ -1,7 +1,9 @@
 use muxbg_layout::{focus, SplitDir};
+use muxbg_proto::client::ServerMessage;
 use muxbg_proto::command::{Command, SplitAxis};
 use muxbg_proto::geometry::Size;
 use muxbg_proto::ids::{ClientId, PaneId, SessionId, WindowId};
+use muxbg_proto::version::ATTACH_REVISION;
 
 use crate::runtime::Server;
 use crate::window::Window;
@@ -96,8 +98,20 @@ impl Server {
                 self.touch();
             }
             Command::RenameSession { name } => {
-                if let Some(session) = self.sessions.get_mut(&session_id) {
-                    session.name = name;
+                // Sessions are attached and killed by name, so names stay unique.
+                let taken = self
+                    .sessions
+                    .values()
+                    .any(|session| session.id != session_id && session.name == name);
+                if taken {
+                    self.send_to_client(
+                        id,
+                        ServerMessage::Error {
+                            message: format!("a session named {name} already exists"),
+                        },
+                    );
+                } else {
+                    self.rename_session(session_id, name);
                 }
                 self.save_now();
             }
@@ -125,6 +139,23 @@ impl Server {
             Command::Refresh => {}
         }
         self.dirty = true;
+    }
+
+    fn rename_session(&mut self, session_id: SessionId, name: String) {
+        if let Some(session) = self.sessions.get_mut(&session_id) {
+            session.name = name.clone();
+        }
+        // Clients reconnect by name, so they have to hear the new one.
+        let attached = self
+            .clients
+            .values()
+            .filter(|client| client.session == Some(session_id));
+        for client in attached {
+            client.send_critical(ServerMessage::Welcome {
+                version: ATTACH_REVISION,
+                session: name.clone(),
+            });
+        }
     }
 
     async fn split_pane(&mut self, session_id: SessionId, axis: SplitAxis) {

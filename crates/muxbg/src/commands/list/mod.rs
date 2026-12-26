@@ -1,6 +1,7 @@
 use muxbg_proto::request::Request;
 use muxbg_proto::response::Response;
 use muxbg_state::paths;
+use unicode_width::UnicodeWidthStr;
 
 use crate::cli::ListArgs;
 
@@ -40,11 +41,11 @@ pub fn run(args: ListArgs) -> anyhow::Result<()> {
 }
 
 fn format_table(headers: &[&str], rows: &[Vec<String>]) -> String {
-    let mut widths: Vec<usize> = headers.iter().map(|header| header.len()).collect();
+    let mut widths: Vec<usize> = headers.iter().map(|header| header.width()).collect();
     for row in rows {
         for (index, cell) in row.iter().enumerate() {
             if index < widths.len() {
-                widths[index] = widths[index].max(cell.len());
+                widths[index] = widths[index].max(cell.width());
             }
         }
     }
@@ -81,7 +82,7 @@ fn push_row(output: &mut String, cells: &[String], widths: &[usize]) {
             .get(index)
             .copied()
             .unwrap_or(0)
-            .saturating_sub(cell.len());
+            .saturating_sub(cell.width());
         for _ in 0..padding {
             output.push(' ');
         }
@@ -110,6 +111,20 @@ mod tests {
         assert_eq!(lines[1], "--  ----");
         assert_eq!(lines[2], "0   main");
         assert_eq!(lines[3], "10  x");
+    }
+
+    #[test]
+    fn accented_and_wide_names_stay_aligned() {
+        let table = format_table(
+            &["NAME", "PANES"],
+            &[
+                vec!["công việc".to_string(), "1".to_string()],
+                vec!["\u{65e5}\u{672c}".to_string(), "2".to_string()],
+            ],
+        );
+        let lines: Vec<&str> = table.lines().collect();
+        assert_eq!(lines[2], "công việc  1");
+        assert_eq!(lines[3], "\u{65e5}\u{672c}       2");
     }
 
     #[test]

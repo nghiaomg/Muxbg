@@ -79,7 +79,10 @@ pub fn to_key(event: KeyEvent) -> Option<Key> {
 
 pub fn action_command(action: KeyAction) -> Option<Command> {
     match action {
-        KeyAction::Detach | KeyAction::CopyMode => None,
+        KeyAction::Detach
+        | KeyAction::CopyMode
+        | KeyAction::RenameWindow
+        | KeyAction::RenameSession => None,
         KeyAction::NewWindow => Some(Command::NewWindow),
         KeyAction::SplitVertical => Some(Command::SplitPane {
             axis: SplitAxis::Columns,
