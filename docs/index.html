@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muxbg: a terminal multiplexer that keeps your shells alive</title>
+<meta name="description" content="A terminal multiplexer written in Rust. Shells survive server crashes, client disconnects and SSH drops.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23101418'/%3E%3Cpath d='M3 5l3 3-3 3M8 11h5' stroke='%235eead4' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<style>
+:root {
+    --bg: #fbfbfa;
+    --panel: #ffffff;
+    --text: #1b1f24;
+    --muted: #5b636e;
+    --line: #e2e4e8;
+    --accent: #0f766e;
+    --code: #f1f3f5;
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #0e1116;
+        --panel: #151a21;
+        --text: #e6e9ee;
+        --muted: #9aa4b2;
+        --line: #262d38;
+        --accent: #5eead4;
+        --code: #1b222b;
+    }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--accent); }
+.wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+    align-items: center;
+    padding-top: 18px;
+    font-size: 15px;
+}
+nav strong { font-family: var(--mono); margin-right: auto; }
+nav a { text-decoration: none; }
+header { padding: 56px 0 24px; }
+h1 { font-size: clamp(30px, 6vw, 46px); line-height: 1.15; margin: 0 0 16px; letter-spacing: -0.02em; }
+h2 { font-size: 24px; margin: 56px 0 14px; letter-spacing: -0.01em; }
+h3 { font-size: 16px; margin: 0 0 6px; }
+.lead { font-size: 19px; color: var(--muted); max-width: 640px; margin: 0 0 28px; }
+code, pre, kbd { font-family: var(--mono); font-size: 0.875em; }
+code { background: var(--code); border-radius: 4px; padding: 1px 5px; }
+pre {
+    background: var(--code);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    margin: 10px 0;
+}
+pre code { background: none; padding: 0; font-size: 1em; }
+kbd {
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    padding: 0 6px;
+    background: var(--panel);
+    white-space: nowrap;
+}
+.copy { position: relative; }
+.copy pre { padding-right: 76px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy button {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    font: 13px system-ui, sans-serif;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+.note { color: var(--muted); font-size: 14px; }
+.term {
+    margin: 36px 0 0;
+    background: #101418;
+    color: #d6dbe1;
+    border: 1px solid #2a323d;
+    border-radius: 10px;
+    overflow: hidden;
+    font: 13px/1.55 var(--mono);
+}
+.panes { display: grid; grid-template-columns: 1fr 1fr; }
+.panes div { padding: 12px 14px; min-width: 0; white-space: pre; overflow: hidden; }
+.panes div + div { border-left: 1px solid #3a4452; }
+.status { display: flex; justify-content: space-between; background: #5eead4; color: #0e1116; padding: 1px 10px; }
+.g { color: #7ee787; }
+.d { color: #7d8794; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; }
+.flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px; margin: 20px 0; }
+.flow .card { flex: 1 1 200px; }
+.flow span { align-self: center; color: var(--muted); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+footer { margin-top: 64px; padding: 24px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+@media (max-width: 640px) {
+    .panes { grid-template-columns: 1fr; }
+    .panes div + div { border-left: 0; border-top: 1px solid #3a4452; }
+    .flow span { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+    <strong>muxbg</strong>
+    <a href="#install">Install</a>
+    <a href="#keys">Keys</a>
+    <a href="https://github.com/nghiaomg/Muxbg/releases/latest">Latest release</a>
+    <a href="https://github.com/nghiaomg/Muxbg">GitHub</a>
+</nav>
+
+<header>
+    <h1>A terminal multiplexer that keeps your shells alive</h1>
+    <p class="lead">Muxbg is written in Rust. Your sessions survive a server crash, a closed client or a dropped SSH connection, because a small holder process owns each pane's shell.</p>
+    <div class="copy">
+        <pre><code id="install-command">curl -fsSL https://raw.githubusercontent.com/nghiaomg/Muxbg/main/scripts/install-release.sh | sh</code></pre>
+        <button type="button" data-copy="install-command">Copy</button>
+    </div>
+    <p class="note">Prebuilt for Linux x86_64. Elsewhere on Linux and macOS the script builds from source with <code>cargo</code>.</p>
+
+    <figure class="term" role="img" aria-label="Illustration of two panes side by side with a status bar">
+        <div class="panes">
+            <div><span class="g">$</span> muxbg new -s work
+<span class="g">$</span> muxbg attach -t work
+<span class="g">$</span> cargo test --workspace
+<span class="d">   Compiling muxbg-term</span>
+<span class="d">   Compiling muxbg-server</span></div>
+            <div><span class="g">$</span> muxbg ls
+ID  NAME  WINDOWS  PANES  ATTACHED
+--  ----  -------  -----  --------
+0   work  2        3      1</div>
+        </div>
+        <div class="status"><span>work 0:shell 1:logs</span><span>devbox 14:32</span></div>
+    </figure>
+</header>
+
+<main>
+    <section>
+        <h2>Why shells survive</h2>
+        <p>A classic multiplexer keeps every PTY and all session state in one server process. If it crashes, every shell goes with it. Muxbg splits the job in three.</p>
+        <div class="flow">
+            <div class="card"><h3>Client</h3><p>Reads your terminal and draws frames. Reconnects on its own.</p></div>
+            <span aria-hidden="true">&rarr;</span>
+            <div class="card"><h3>Server</h3><p>Layout, terminal emulation and saved state. It can die and restart.</p></div>
+            <span aria-hidden="true">&rarr;</span>
+            <div class="card"><h3>Holder, one per pane</h3><p>Owns the PTY, the shell and a buffer of recent output.</p></div>
+        </div>
+        <div class="scroll">
+            <table>
+                <thead><tr><th>If this fails</th><th>Your shell</th><th>What happens next</th></tr></thead>
+                <tbody>
+                    <tr><td>Client closed or SSH dropped</td><td>keeps running</td><td>Attach again later</td></tr>
+                    <tr><td>Server crashes or is killed</td><td>keeps running</td><td>A new server reconnects to the holders</td></tr>
+                    <tr><td>One holder crashes</td><td>that pane is lost</td><td>Other panes are not affected</td></tr>
+                    <tr><td>You detach</td><td>keeps running</td><td>Attach again later</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section>
+        <h2>Features</h2>
+        <div class="grid">
+            <div class="card"><h3>Sessions, windows, panes</h3><p>Split both ways, move focus, resize, zoom and close.</p></div>
+            <div class="card"><h3>Mouse</h3><p>Reaches programs that ask for it, such as <code>htop</code>, <code>vim</code> or <code>lazygit</code>. Click to focus a pane.</p></div>
+            <div class="card"><h3>Scrollback and copy mode</h3><p>10,000 lines by default, with visual selection copied to your clipboard.</p></div>
+            <div class="card"><h3>Configuration</h3><p>A TOML file with hot reload for the prefix and keybindings.</p></div>
+            <div class="card"><h3>Bounded memory</h3><p>Every buffer between your shell and your screen has a limit.</p></div>
+            <div class="card"><h3>Tested against crashes</h3><p>CI kills the server with <code>SIGKILL</code> and checks that the shells are still there.</p></div>
+        </div>
+    </section>
+
+    <section id="install">
+        <h2>Install and use</h2>
+        <p>The one-line installer above puts <code>muxbg</code>, <code>muxbg-server</code> and <code>muxbg-holder</code> in <code>~/.local/bin</code>, or <code>/usr/local/bin</code> for root. To build from a checkout instead:</p>
+        <pre><code>bash scripts/install.sh</code></pre>
+        <p>Then:</p>
+        <pre><code>muxbg                    # attach, or show a guide when there is no session
+muxbg new -s work        # create a session
+muxbg attach -t work     # attach to it
+muxbg ls                 # list sessions
+muxbg kill-session -t work</code></pre>
+    </section>
+
+    <section id="keys">
+        <h2>Keys</h2>
+        <p>The prefix is <kbd>Ctrl</kbd> <kbd>b</kbd>. Press it, then:</p>
+        <div class="scroll">
+            <table>
+                <thead><tr><th>Key</th><th>Action</th></tr></thead>
+                <tbody>
+                    <tr><td><kbd>c</kbd></td><td>New window</td></tr>
+                    <tr><td><kbd>%</kbd> / <kbd>"</kbd></td><td>Split side by side / stacked</td></tr>
+                    <tr><td><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></td><td>Move focus (hold <kbd>Ctrl</kbd> to resize)</td></tr>
+                    <tr><td><kbd>z</kbd> / <kbd>x</kbd></td><td>Zoom / close the pane</td></tr>
+                    <tr><td><kbd>n</kbd> <kbd>p</kbd> <kbd>0</kbd>&ndash;<kbd>9</kbd></td><td>Next, previous or numbered window</td></tr>
+                    <tr><td><kbd>[</kbd></td><td>Copy mode</td></tr>
+                    <tr><td><kbd>d</kbd></td><td>Detach</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="note">While attached, Muxbg takes over the mouse. Most terminals still select text the usual way if you hold <kbd>Shift</kbd>.</p>
+    </section>
+
+    <section>
+        <h2>Not there yet</h2>
+        <p>Muxbg is a working core, not a finished product. It has no Windows runtime, plugin system, Sixel or Kitty graphics, or full tmux command compatibility, and copy mode cannot scroll.</p>
+        <p>The <a href="https://github.com/nghiaomg/Muxbg#readme">README</a> covers configuration, systemd setup and testing.</p>
+    </section>
+</main>
+
+<footer>
+    MIT licensed. <a href="https://github.com/nghiaomg/Muxbg">Source on GitHub</a> &middot; <a href="https://github.com/nghiaomg/Muxbg/issues">Report a problem</a>
+</footer>
+</div>
+<script>
+document.querySelectorAll("button[data-copy]").forEach(function (button) {
+    button.addEventListener("click", function () {
+        var text = document.getElementById(button.dataset.copy).textContent;
+        navigator.clipboard.writeText(text).then(function () {
+            button.textContent = "Copied";
+            setTimeout(function () { button.textContent = "Copy"; }, 1500);
+        }, function () {
+            button.textContent = "Select it";
+        });
+    });
+});
+</script>
+</body>
+</html>

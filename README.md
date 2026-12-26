@@ -1,5 +1,7 @@
 # Muxbg
 
+**Website:** https://nghiaomg.github.io/Muxbg/
+
 A resilient terminal multiplexer written in Rust. Sessions survive server crashes, client disconnects and SSH drops because the PTYs are owned by small per-pane holder processes, not by the orchestrating server.
 
 ## Why
